@@ -1463,7 +1463,8 @@ async def _run_bot_once() -> None:
     _client.on("message.text", handle_text_message)
     _client.on("message.image", _safe(handle_image_message))
     _client.on("message.mixed", _safe(handle_mixed_message))
-    _client.on("event.template_card_event", _safe(handle_template_card_event))
+    # V2 收敛后不再使用模板卡片按钮交互，解除事件注册
+    # 原注册：_client.on("event.template_card_event", _safe(handle_template_card_event))
 
     logger.info("事件注册完成，启动长连接...")
     await _client.connect()
