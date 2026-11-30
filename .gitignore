@@ -1,0 +1,12 @@
+# 运行时产物
+__pycache__/
+*.pyc
+*.pyo
+recharge_orders.db
+bot_run.log
+evidence/
+mock_run/
+
+# IDE
+.idea/
+.vscode/
