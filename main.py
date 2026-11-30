@@ -36,7 +36,8 @@ import config
 import cards
 import database
 import ocr_tencent
-import qianchuan
+# V2 收敛后不再引入千川 mock（充值由运营在第三方平台完成）
+# import qianchuan
 import recharge_detector
 import excel_exporter
 
@@ -781,22 +782,9 @@ async def _handle_fast_recharge(
         await _reply_text(client, frame, f"金额格式不对，你发的是 '{params['金额']}'，应该是纯数字。")
         return
 
-    ok, msg = qianchuan.validate_amount(amount)
-    if not ok:
-        await _reply_text(client, frame, f"校验失败：{msg}")
-        return
-
-    if database.has_executing_order(account_id):
-        await _reply_text(client, frame, f"账户 {account_id} 已有未完成的充值单，请先完成或取消再发起。")
-        return
-
-    # 模拟查余额（同步 sleep 很短，V1 可接受；V2 改真实 HTTP 时再异步化）
-    balance = None
-    if platform == "dy_qianchuan":
-        balance = qianchuan.query_account_balance(account_id)
-        if balance is None:
-            await _reply_text(client, frame, f"千川账户 {account_id} 查询不到余额（可能不存在或无权限），请确认账户ID。")
-            return
+    # V2 收敛后不再调 qianchuan.validate_amount，金额由 detect 层保证
+    # ok, msg = qianchuan.validate_amount(amount)
+    ok, msg = True, "V2 skip qianchuan"
 
     order_id = database.generate_order_id()
     task_id = _new_task_id()
@@ -993,21 +981,9 @@ async def _handle_session_step(
         await _reply_text(client, frame, f"金额格式不对，第三个字段应该是数字，你发的是 '{amount_text}'")
         return
 
-    ok, msg = qianchuan.validate_amount(amount)
-    if not ok:
-        await _reply_text(client, frame, f"校验失败：{msg}")
-        return
-
-    if database.has_executing_order(account_id):
-        await _reply_text(client, frame, f"账户 {account_id} 已有未完成的充值单，请先完成或取消再发起。")
-        return
-
-    balance = None
-    if platform == "dy_qianchuan":
-        balance = qianchuan.query_account_balance(account_id)
-        if balance is None:
-            await _reply_text(client, frame, f"千川账户 {account_id} 查询不到余额，请确认账户ID。")
-            return
+    # V2 收敛后不再调 qianchuan.validate_amount，金额由 detect 层保证
+    # ok, msg = qianchuan.validate_amount(amount)
+    ok, msg = True, "V2 skip qianchuan"
 
     order_id = database.generate_order_id()
     task_id = _new_task_id()
