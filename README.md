@@ -58,18 +58,14 @@ qudaochongzhi/
 ├── database.py            # SQLite 表结构 + CRUD + 订单号生成
 ├── recharge_detector.py   # 充值意图识别（关键词词典 + 正则抽取 + 金额单位归一化）
 ├── excel_exporter.py      # 充值工单 Excel 渲染（openpyxl，内存生成 bytes）
-├── cards.py               # 企微模板卡片构造（V1 遗留，入口已不走卡片）
+├── cards.py               # 企微模板卡片构造（订单详情 markdown + 完成通知卡）
 ├── ocr_tencent.py         # 腾讯云通用文字识别封装（图片 → 文本）
-├── qianchuan.py           # 千川 API mock（当前不对接真实千川）
 │
 ├── requirements.txt       # Python 依赖清单
 ├── .gitignore             # 运行时产物忽略规则
 │
 ├── docs/
-│   ├── 功能说明.md         # 旧版 V1 功能说明（保留参考）
-│   ├── prd/
-│   │   ├── channel-recharge-prd-v2.html   # V2 产品需求文档（最新）
-│   │   └── channel-recharge-prd.html       # V1 旧版（保留参考）
+│   ├── prd/               # 产品需求文档（channel-recharge-prd-v2.html 最新）
 │   └── research/          # 企微接口能力、自建应用权限调研报告
 │
 ├── scripts/
@@ -147,13 +143,11 @@ Get-Content bot_run.log -Tail 30 -Encoding UTF8
 |---|---|
 | 群聊消息必须真 @ | 手打 @ 不触发推送，必须点选机器人成员 |
 | 群聊图片必须带文字 | 纯图片帧不下发，必须 @机器人 + 文字才以 mixed 帧推送 |
-| 千川不对接真实 API | 充值由人工去千川操作，系统只负责识别需求并出工单 |
+| 千川不对接真实 API | 充值由人工在第三方平台操作，系统只负责识别需求并出工单 |
 | 客户名识别依赖标签 | 无"客户"/"给"等标签时可能抽偏（如"充2万"把"2万"当客户名） |
 
 ## V1 → V2 变更摘要
 
-V1 走"识别 → 预登记确认卡 → 核对卡 → 充值中卡 → 上传回执归档"的全流程卡片状态机。
+V1 走"识别 → 预登记确认卡 → 核对卡 → 充值中卡 → 上传回执归档"的全流程卡片状态机，依赖千川 API mock。
 
-V2 收敛为"识别 → 入表 → Excel → 推送"的极简链路，不再需要卡片交互。原 V1 代码（cards.py 全部内容、main.py 中的确认卡处理、状态机流转）仍保留在仓库中但不再被入口触发，便于回退。
-
-完整变更记录见 git log。
+V2 收敛为"识别 → 入表 → Excel → 推送"的极简链路，千川 API 不再引入（充值由运营在第三方平台完成）。V1 遗留文档与代码已清理。完整变更记录见 git log。
