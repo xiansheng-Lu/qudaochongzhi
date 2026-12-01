@@ -3,22 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>渠道充值自动化系统 v3 - PRD（内部群 AI 机器人方案 · 实现同步版）</title>
+<title>渠道充值自动化系统 - PRD（最简版）</title>
 <style>
   :root {
     --primary: #2563eb;
     --primary-light: #dbeafe;
     --primary-dark: #1d4ed8;
-    --success: #16a34a;
-    --success-light: #dcfce7;
-    --warning: #d97706;
-    --warning-light: #fef3c7;
-    --danger: #dc2626;
-    --danger-light: #fee2e2;
     --gray-50: #f9fafb;
     --gray-100: #f3f4f6;
     --gray-200: #e5e7eb;
-    --gray-300: #d1d5db;
     --gray-600: #4b5563;
     --gray-700: #374151;
     --gray-900: #111827;
@@ -28,1165 +21,205 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     color: var(--gray-900);
     background: var(--gray-50);
-    line-height: 1.65;
+    line-height: 1.7;
     padding: 40px 20px;
-    max-width: 1000px;
+    max-width: 960px;
     margin: 0 auto;
   }
-  .container { max-width: 960px; margin: 0 auto; }
-  
-  /* Header */
   .doc-header {
-    background: linear-gradient(135deg, #1e3a5f 0%, #2563eb 60%, #0ea5e9 100%);
-    color: white;
-    padding: 48px 40px;
-    border-radius: 16px;
-    margin-bottom: 24px;
-    position: relative;
-    overflow: hidden;
+    background: linear-gradient(135deg, #1e3a5f 0%, #2563eb 100%);
+    color: #fff;
+    padding: 40px;
+    border-radius: 14px;
+    margin-bottom: 22px;
   }
-  .doc-header::after {
-    content: "";
-    position: absolute;
-    top: -40px; right: -40px;
-    width: 200px; height: 200px;
-    background: rgba(255,255,255,0.08);
-    border-radius: 50%;
-  }
-  .doc-header h1 { font-size: 26px; margin-bottom: 6px; }
-  .doc-header .subtitle { font-size: 15px; opacity: 0.92; margin-bottom: 16px; }
-  .doc-meta { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; opacity: 0.85; }
-  .doc-meta span::before { content: "·"; margin-right: 6px; }
-  .doc-meta span:first-child::before { content: ""; margin: 0; }
-  
-  .version-badge {
-    display: inline-block;
-    background: rgba(255,255,255,0.2);
-    padding: 3px 12px;
-    border-radius: 20px;
-    font-size: 12px;
-    margin-bottom: 12px;
-  }
-
-  /* Alert box */
-  .alert-box {
-    border-radius: 10px;
-    padding: 18px 22px;
-    margin: 16px 0;
-    font-size: 14px;
-    line-height: 1.7;
-  }
-  .alert-info { background: var(--primary-light); border-left: 4px solid var(--primary); color: var(--primary-dark); }
-  .alert-warn { background: var(--warning-light); border-left: 4px solid var(--warning); color: #92400e; }
-  .alert-success { background: var(--success-light); border-left: 4px solid var(--success); color: #15803d; }
-  .alert-danger { background: var(--danger-light); border-left: 4px solid var(--danger); color: #b91c1c; }
-  .alert-box strong { font-weight: 700; }
-  
-  /* TOC */
-  .toc {
-    background: white;
-    border: 1px solid var(--gray-200);
-    border-radius: 12px;
-    padding: 20px 28px;
-    margin-bottom: 20px;
-  }
-  .toc h3 { font-size: 13px; color: var(--gray-600); margin-bottom: 10px; text-transform: uppercase; letter-spacing: 0.5px; }
-  .toc ol { list-style: none; }
-  .toc li { margin-bottom: 4px; font-size: 14px; }
-  .toc a { color: var(--primary); text-decoration: none; }
-  .toc a:hover { text-decoration: underline; }
-  
-  /* Sections */
+  .doc-header h1 { font-size: 24px; margin-bottom: 8px; }
+  .doc-header .subtitle { font-size: 14px; opacity: 0.9; margin-bottom: 14px; }
+  .doc-meta { font-size: 12px; opacity: 0.8; display: flex; gap: 16px; flex-wrap: wrap; }
+  .version-badge { display: inline-block; background: rgba(255,255,255,0.2); padding: 3px 12px; border-radius: 20px; font-size: 12px; margin-bottom: 12px; }
   .section {
-    background: white;
+    background: #fff;
     border: 1px solid var(--gray-200);
     border-radius: 12px;
-    padding: 32px 40px;
-    margin-bottom: 20px;
+    padding: 28px 36px;
+    margin-bottom: 18px;
   }
-  .section h2 {
-    font-size: 22px;
-    margin-bottom: 14px;
-    padding-bottom: 10px;
-    border-bottom: 2px solid var(--gray-100);
-    color: var(--gray-900);
-  }
-  .section h3 {
-    font-size: 17px;
-    margin-top: 22px;
-    margin-bottom: 10px;
-    color: var(--gray-900);
-    padding-left: 10px;
-    border-left: 3px solid var(--primary);
-  }
-  .section h4 {
-    font-size: 15px;
-    margin-top: 16px;
-    margin-bottom: 8px;
-    color: var(--gray-700);
-    font-weight: 600;
-  }
+  .section h2 { font-size: 20px; margin-bottom: 14px; padding-bottom: 8px; border-bottom: 2px solid var(--gray-100); }
+  .section h3 { font-size: 16px; margin: 18px 0 8px; padding-left: 10px; border-left: 3px solid var(--primary); }
   .section p { margin-bottom: 10px; color: var(--gray-700); font-size: 14px; }
   .section ul, .section ol { padding-left: 22px; margin-bottom: 10px; color: var(--gray-700); font-size: 14px; }
-  .section li { margin-bottom: 3px; }
-  
-  /* Tables */
+  .section li { margin-bottom: 4px; }
   table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13.5px; }
-  th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--gray-200); vertical-align: top; }
-  th { background: var(--gray-50); font-weight: 600; color: var(--gray-700); font-size: 13px; white-space: nowrap; }
-  tr:hover td { background: var(--gray-50); }
-  
-  /* Status badges */
-  .badge {
-    display: inline-block;
-    padding: 2px 10px;
-    border-radius: 20px;
-    font-size: 12px;
-    font-weight: 600;
-    margin-right: 4px;
-  }
-  .badge-p0 { background: #dbeafe; color: #1d4ed8; }
-  .badge-p1 { background: #dcfce7; color: #15803d; }
-  .badge-exclude { background: #fee2e2; color: #b91c1c; }
-  .badge-func { background: #e0e7ff; color: #3730a3; }
-  
-  .state-tag {
-    display: inline-block;
-    padding: 3px 10px;
-    border-radius: 6px;
-    font-size: 12px;
-    font-weight: 600;
-  }
-  .st-pending { background: #fef3c7; color: #92400e; }
-  .st-confirmed { background: #dbeafe; color: #1e40af; }
-  .st-executing { background: #e0e7ff; color: #3730a3; }
-  .st-completed { background: #dcfce7; color: #15803d; }
-  .st-failed { background: #fee2e2; color: #b91c1c; }
-  
-  /* Tech stack card */
-  .tech-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 14px;
-    margin: 16px 0;
-  }
-  .tech-card {
-    border: 1px solid var(--gray-200);
-    border-radius: 10px;
-    padding: 16px 20px;
-    background: var(--gray-50);
-  }
-  .tech-card .tc-name { font-weight: 700; font-size: 14px; color: var(--gray-900); margin-bottom: 4px; }
-  .tech-card .tc-version { font-size: 12px; color: var(--gray-600); font-family: Consolas, monospace; }
-  .tech-card .tc-desc { font-size: 13px; color: var(--gray-700); margin-top: 6px; line-height: 1.6; }
-  
-  /* Dialog mock */
-  .bot-mock {
-    background: #f0f2f5;
-    border-radius: 12px;
-    padding: 16px;
-    margin: 12px 0;
-    font-size: 13px;
-    max-width: 500px;
-  }
-  .bot-msg {
-    padding: 10px 14px;
-    margin-bottom: 8px;
-    border-radius: 12px;
-    position: relative;
-    line-height: 1.6;
-  }
-  .bot-msg.bot {
-    background: white;
-    border-top-left-radius: 4px;
-    margin-right: 40px;
-  }
-  .bot-msg.user {
-    background: var(--primary);
-    color: white;
-    border-top-right-radius: 4px;
-    margin-left: 40px;
-    text-align: right;
-  }
-  .bot-msg .sender {
-    font-weight: 600;
-    font-size: 12px;
-    margin-bottom: 3px;
-    opacity: 0.7;
-  }
-  .bot-msg.user .sender { color: white; }
-  
-  .card-mock {
-    border: 1px solid var(--gray-200);
-    border-radius: 10px;
-    padding: 14px 16px;
-    background: white;
-    margin: 6px 0;
-    font-size: 13px;
-  }
-  .card-mock .cm-title { font-weight: 700; color: var(--gray-900); margin-bottom: 8px; font-size: 14px; }
-  .card-mock .cm-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px dashed var(--gray-200); }
-  .card-mock .cm-row:last-child { border-bottom: none; }
-  .card-mock .cm-label { color: var(--gray-600); font-size: 12px; }
-  .card-mock .cm-value { color: var(--gray-900); font-weight: 600; }
-  .card-mock .cm-btns { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-  .cm-btn {
-    padding: 5px 14px;
-    border-radius: 6px;
-    font-size: 12px;
-    cursor: pointer;
-    font-weight: 600;
-  }
-  .cm-btn.primary { background: var(--primary); color: white; }
-  .cm-btn.secondary { background: var(--gray-100); color: var(--gray-700); }
-  .cm-btn.danger { background: var(--danger-light); color: var(--danger); }
-  
-  /* Flow chart */
-  .flow {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    padding: 20px;
-    background: var(--gray-50);
-    border-radius: 10px;
-    margin: 12px 0;
-    justify-content: center;
-  }
-  .flow-node {
-    padding: 10px 14px;
-    border-radius: 8px;
-    font-size: 12px;
-    font-weight: 600;
-    text-align: center;
-    min-width: 100px;
-  }
-  .fn-start { background: #dbeafe; color: var(--primary-dark); border: 1px solid #bfdbfe; }
-  .fn-card { background: #e0e7ff; color: #3730a3; border: 1px solid #c7d2fe; }
-  .fn-text { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
-  .fn-api { background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0; }
-  .fn-end { background: #ddd6fe; color: #5b21b6; border: 1px solid #c4b5fd; }
-  .fn-arrow { color: var(--gray-400); font-size: 18px; }
-  
-  /* Numbered feature */
-  .feature-block {
-    background: white;
-    border: 1px solid var(--gray-200);
-    border-radius: 10px;
-    margin: 14px 0;
-    overflow: hidden;
-  }
-  .feature-head {
-    background: var(--gray-50);
-    padding: 14px 20px;
-    border-bottom: 1px solid var(--gray-200);
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .feature-id {
-    background: var(--primary);
-    color: white;
-    padding: 3px 10px;
-    border-radius: 5px;
-    font-weight: 700;
-    font-size: 12px;
-    min-width: 50px;
-    text-align: center;
-  }
-  .feature-title { font-size: 14px; font-weight: 600; flex: 1; }
-  .feature-body { padding: 18px 20px; font-size: 13.5px; line-height: 1.7; }
-  .feature-body h4 { margin-top: 14px; margin-bottom: 6px; }
-  
-  /* Code inline */
-  code {
-    background: var(--gray-100);
-    color: var(--primary-dark);
-    padding: 1px 7px;
-    border-radius: 4px;
-    font-size: 12.5px;
-    font-family: Consolas, "Courier New", monospace;
-  }
-  
-  code.block {
-    display: block;
-    background: #1e293b;
-    color: #e2e8f0;
-    padding: 12px 16px;
-    border-radius: 8px;
-    font-size: 12.5px;
-    line-height: 1.7;
-    margin: 10px 0;
-    white-space: pre;
-    overflow-x: auto;
-  }
-  
-  /* Before/After comparison */
-  .ba-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 14px;
-    margin: 14px 0;
-  }
-  .ba-col { border-radius: 10px; padding: 16px 18px; font-size: 13px; }
-  .ba-before { background: var(--danger-light); border: 1px solid #fecaca; }
-  .ba-after { background: var(--success-light); border: 1px solid #bbf7d0; }
-  .ba-col h4 { margin-bottom: 8px; font-size: 14px; font-weight: 700; }
-  
-  /* Checklist */
-  .checklist { list-style: none; padding: 0; }
-  .checklist li {
-    padding: 6px 0 6px 26px;
-    position: relative;
-    font-size: 14px;
-  }
-  .checklist li::before {
-    content: "";
-    position: absolute;
-    left: 2px;
-    top: 11px;
-    width: 14px;
-    height: 14px;
-    border: 2px solid var(--gray-300);
-    border-radius: 3px;
-  }
-  .checklist li.done::before {
-    content: "✓";
-    background: var(--success);
-    color: white;
-    border-color: var(--success);
-    text-align: center;
-    font-size: 11px;
-    line-height: 14px;
-  }
-  
-  @media (max-width: 768px) {
-    .section { padding: 24px 20px; }
-    .ba-grid { grid-template-columns: 1fr; }
-    .tech-grid { grid-template-columns: 1fr; }
-  }
+  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--gray-200); vertical-align: top; }
+  th { background: var(--gray-50); font-weight: 600; color: var(--gray-700); }
+  code { background: var(--gray-100); color: var(--primary-dark); padding: 1px 7px; border-radius: 4px; font-size: 12.5px; font-family: Consolas, monospace; }
+  .alert { border-radius: 10px; padding: 14px 18px; margin: 14px 0; font-size: 13.5px; line-height: 1.7; }
+  .alert-info { background: var(--primary-light); border-left: 4px solid var(--primary); color: var(--primary-dark); }
+  .flow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 18px; background: var(--gray-50); border-radius: 10px; margin: 12px 0; justify-content: center; }
+  .flow-node { padding: 10px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; text-align: center; }
+  .fn-start { background: #dbeafe; color: #1d4ed8; border: 1px solid #bfdbfe; }
+  .fn-core { background: #e0e7ff; color: #3730a3; border: 1px solid #c7d2fe; }
+  .fn-end { background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0; }
+  .fn-arrow { color: #9ca3af; font-size: 18px; }
+  .future { background: #fffbeb; border-left: 4px solid #d97706; color: #92400e; }
 </style>
 </head>
 <body>
-<div class="container">
 
-<!-- HEADER -->
 <div class="doc-header">
-  <div class="version-badge">PRD v0.2 · 技术可行性验证后修订版</div>
+  <div class="version-badge">PRD 最简版 · 当前实现同步</div>
   <h1>渠道充值自动化系统</h1>
-  <div class="subtitle">内部企微群 AI 辅助充值机器人 · 全流程标准化 · 合规实现</div>
+  <div class="subtitle">企业微信 AI 机器人：识别充值需求 → 生成 Excel 工单 → 推送运营群</div>
   <div class="doc-meta">
-    <span>2026-11-23</span>
-    <span>Medium Depth · New Module</span>
-    <span>技术方案：企微 AI 机器人 + aibot-sdk</span>
-    <span>适用范围：内部企微群（不含外部客户）</span>
+    <span>2026-12-01</span>
+    <span>技术方案：企微 AI 智能机器人 + wecom-aibot-sdk 长连接</span>
+    <span>适用范围：内部企微群</span>
   </div>
 </div>
 
-<!-- TOC -->
-<div class="toc">
-  <h3>目录</h3>
-  <ol>
-    <li><a href="#ver">0. 版本说明 & 方案 B 技术验证结论</a></li>
-    <li><a href="#bg">1. 背景与目标</a></li>
-    <li><a href="#scope">2. 范围定义</a></li>
-    <li><a href="#arch">3. 技术架构 & 选型</a></li>
-    <li><a href="#model">4. 角色与对象模型</a></li>
-    <li><a href="#interaction">5. 交互设计</a></li>
-    <li><a href="#fr">6. 功能需求</a></li>
-    <li><a href="#rules">7. 共享规则与异常处理</a></li>
-    <li><a href="#pre">8. 前置条件 & 依赖清单</a></li>
-    <li><a href="#limit">9. 已知限制 & 风险说明</a></li>
-  </ol>
-</div>
-
-<!-- 0. Version & Tech Validation -->
-<div id="ver" class="section">
-  <h2>0. 版本说明 & 方案 B 技术验证结论</h2>
-  
-  <h3>0.1 版本变更记录</h3>
-  
-  <div class="ba-grid">
-    <div class="ba-col ba-before">
-      <h4>❌ v1 原始假设</h4>
-      运营在有客户的混合群里 @机器人 → 机器人发卡片 → 客户也能看到<br>
-      → <strong>经调研，企微官方 API 不支持外部群双向对话，硬卡</strong>
-    </div>
-    <div class="ba-col ba-after">
-      <h4>✅ v2 修订后</h4>
-      明确仅服务<strong>内部企微群</strong>（运营+技术，客户不在群内）<br>
-      → <strong>合规路径全部打通，无技术卡点</strong>
-    </div>
-  </div>
-
-  <h4 style="margin-top:18px;">v2 → v3（本次实现同步，已真机验证）</h4>
-  <div class="ba-grid">
-    <div class="ba-col ba-before">
-      <h4>❌ v2 原始设计</h4>
-      录单走 <code>#充值</code> 分步引导（选平台卡→文本输入→含千川真实余额的确认卡）；状态流转用 <code>text_notice</code> 指引卡 + 按钮置灰；凭证归档仅按"发起人=发图人"自动关联，多人并发或代充会串单；对接千川真实余额 API。
-    </div>
-    <div class="ba-col ba-after">
-      <h4>✅ v3 实现同步</h4>
-      录单改为<strong>自然语言 / 截图 OCR 识别 → 预登记 pending</strong>（<code>#充值</code> 快进作补充）；状态流转全程 <code>button_interaction</code> 卡片按钮驱动、<strong>原卡原地变卡</strong>串联；凭证归档支持<strong>带订单号 RC-XXX 精确归档</strong>（解决多人/代充串单），群聊 mixed 帧同样支持；千川改为 mock，当前阶段不对接真实 API、由人工完成充值。
-    </div>
-  </div>
-
-  <h3>0.2 核心技术决策</h3>
-  <div class="alert-box alert-success">
-    <strong>最终选型：企业微信 AI 智能机器人 + API 模式 + wecom-aibot-sdk</strong><br><br>
-    不建自建应用，用企微管理后台一键创建的 AI 智能机器人（选"API 模式"），后端用 Python + <code>wecom-aibot-sdk</code> 通过 WebSocket 长连接接收消息回调。<br><br>
-    <strong>优势</strong>：官方原生、完全合规、现成 SDK 覆盖模板卡片交互/事件回调/文件下载，开发量约为自建应用方案的 1/5。
-  </div>
-  
-  <h3>0.3 交叉验证结论（完整版见调研记录）</h3>
-  <table>
-    <thead>
-      <tr><th>验证项</th><th>结论</th><th>证据</th></tr>
-    </thead>
-    <tbody>
-      <tr><td>内部群 @机器人 双向对话</td><td>✅ 可行</td><td>官方文档明确：AI 智能机器人可被添加到内部群，@即触发回调</td></tr>
-      <tr><td>模板卡片交互 + 按钮点击回调</td><td>✅ 可行</td><td>5 种卡片类型全支持，aibot-sdk 封装 template_card_event</td></tr>
-      <tr><td>运营发图片给机器人</td><td>✅ 可行</td><td>aibot-sdk 自动解析 image 消息 + media_id 拉取 + 解密下载</td></tr>
-      <tr><td>主动推送消息到内部群</td><td>✅ 可行</td><td>SDK push_to_chat 方法，不需要 HTTP 回调</td></tr>
-      <tr><td>千川账户余额查询</td><td>🟡 当前 mock</td><td>当前阶段不对接千川真实 API（<code>qianchuan.py</code> 为 mock），余额/充值由人工在千川后台完成；真实 API 留作后续阶段接入</td></tr>
-      <tr><td>小红书聚光余额查询</td><td>🟡 有限可行</td><td>开放度低于千川，PHP SDK 有但接口文档不透明，V1 暂不纳入</td></tr>
-      <tr><td>平台自动充值</td><td>❌ 不可行（也不需要）</td><td>千川开放 API 只有"对公汇款码"生成，没有在线支付接口；PRD 定位辅助式</td></tr>
-      <tr><td>外部客户看到机器人消息</td><td>❌ 不纳入范围</td><td>已明确：仅内部群，客户通知由运营手动从模板复制发送</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<!-- 1. Background -->
-<div id="bg" class="section">
+<div class="section">
   <h2>1. 背景与目标</h2>
-  
-  <h3>1.1 现状问题（6 大痛点）</h3>
-  <div class="ba-grid">
-    <div class="ba-col ba-before" style="grid-column: 1 / -1;">
-      <h4>今天的真实场景</h4>
-      <p style="margin-bottom:8px;">渠道广告充值全流程靠企微群 + 手工 Excel + 多平台后台切换：</p>
-      <ol style="font-size:13px; padding-left: 18px;">
-        <li>客户在外部私聊或群里喊"给千川账户xxx充 5000" → 运营手动抄到 Excel</li>
-        <li>运营登录千川后台 → 查余额确认没问题 → 自己掏钱垫资充值</li>
-        <li>成功后截图 → 回群里发客户 → 自己 Excel 填"已完成"</li>
-        <li>月底报销 → 翻聊天记录找当时的截图 → 找不着时傻眼</li>
-        <li>同事问"XX广告的充值到哪一步了" → 去 Excel 翻行，或去群里翻历史消息</li>
-      </ol>
-    </div>
-  </div>
-  
-  <h3>1.2 产品目标</h3>
-  <p>通过一个 AI 辅助机器人，把<strong>"录单 → 核对 → 指引 → 追踪 → 归档"</strong>全流程标准化。运营只负责在千川/小红书后台完成实际充值，其他环节交给机器人：</p>
-  
+  <p>渠道广告充值当前靠企微群 + 手工 Excel 流转：业务在群里喊充值需求，运营手动抄录、去第三方平台（千川 / 小红书聚光）充值、再回头通知。整个过程没有统一入口，容易漏记、错记。</p>
+  <p>本系统用一个企微 AI 机器人承担<strong>"录单 + 出工单"</strong>这一段：业务在群里 @机器人 发文字或截图，机器人自动识别需求、生成带唯一编号的 Excel 工单、推送到运营群。充值动作本身仍由运营在第三方平台人工完成，机器人不参与下游。</p>
   <table>
-    <thead>
-      <tr><th>目标编号</th><th>目标</th><th>验收标准（可感知）</th></tr>
-    </thead>
+    <thead><tr><th>目标</th><th>验收标准</th></tr></thead>
     <tbody>
-      <tr><td>G-01</td><td>统一录单入口</td><td>运营不需要打开 Excel，在内部群 <code>@充值助手</code> 发自然语言或截图即可完成录入（<code>#充值</code> 快进作补充）</td></tr>
-      <tr><td>G-02</td><td>标准化核对</td><td>运营按预登记确认卡核对客户 / 账户 / 金额；千川余额由人工在后台确认（当前 mock，不对接真实 API）</td></tr>
-      <tr><td>G-03</td><td>全流程状态透明</td><td>每笔充值有唯一编号 RC-XXX，发 <code>#查询 RC-XXX</code> 即出详情</td></tr>
-      <tr><td>G-04</td><td>凭证自动归档</td><td>运营传一次截图 → 机器人自动存好 → 月底报销直接 <code>#导出</code></td></tr>
-      <tr><td>G-05</td><td>操作指引标准化</td><td>机器人自动推送对应平台的充值步骤，新人也能按指引操作</td></tr>
+      <tr><td>统一录单入口</td><td>运营在内部群 @机器人 发自然语言或截图，即可生成工单，无需打开 Excel</td></tr>
+      <tr><td>工单标准化</td><td>每笔需求生成唯一编号 <code>RC-YYYYMMDD-NNN</code>，Excel 工单字段统一</td></tr>
+      <tr><td>直达运营</td><td>工单自动推送到指定运营群，运营凭工单去充值</td></tr>
     </tbody>
   </table>
 </div>
 
-<!-- 2. Scope -->
-<div id="scope" class="section">
-  <h2>2. 范围定义</h2>
-  
-  <h3>2.1 P0 — 最小完整闭环（已实现并真机验证）</h3>
-  <ul>
-    <li><span class="badge badge-p0">P0</span> 内部群 / 单聊 <strong>自然语言</strong>或<strong>截图 OCR</strong>识别充值需求 → 预登记 pending 待确认（<code>#充值</code> 快进指令作补充）</li>
-    <li><span class="badge badge-p0">P0</span> 充值单唯一编号生成 + 后端状态机（待核对 pending → 已确认 confirmed → 执行中 executing → 已完成 completed，可取消 cancelled / 失败 failed）</li>
-    <li><span class="badge badge-p0">P0</span> <code>button_interaction</code> 卡片按钮<strong>全流程驱动状态流转</strong>，每次点击原卡原地变卡串联（确认登记 / 核对通过 / 开始充值 / 取消 / 上传回执归档）</li>
-    <li><span class="badge badge-p0">P0</span> 千川为 mock，<strong>不对接真实 API</strong>；实际充值由人工在千川后台完成，机器人只登记与跟踪</li>
-    <li><span class="badge badge-p0">P0</span> 运营上传充值成功截图 → 机器人<strong>带订单号 RC-XXX 精确归档</strong>优先，回退按发起人匹配，自动存证并流转完成</li>
-    <li><span class="badge badge-p0">P0</span> 归档支持<strong>单聊 image 帧</strong>与<strong>群聊 mixed 帧</strong>（群聊需 @机器人 + 文字触发）</li>
-    <li><span class="badge badge-p0">P0</span> <code>#查询 / #我的充值 / #指引 / #取消 / #失败</code> 等快捷指令</li>
-    <li><span class="badge badge-p0">P0</span> 客户通知话术模板生成（运营复制发送）</li>
-  </ul>
-  
-  <h3>2.2 P1 — 增强项</h3>
-  <ul>
-    <li><span class="badge badge-p1">P1</span> 小红书聚光平台接入（余额查询 + 指引）</li>
-    <li><span class="badge badge-p1">P1</span> 按客户/时间段的历史充值列表查询</li>
-    <li><span class="badge badge-p1">P1</span> 多账户批量充值（一次发起多个账户）</li>
-    <li><span class="badge badge-p1">P1</span> 报销单 PDF 自动生成</li>
-    <li><span class="badge badge-p1">P1</span> 企业 Webhook 机器人单向通知群内关键节点（与 AI 机器人互补）</li>
-  </ul>
-  
-  <h3>2.3 明确排除</h3>
-  <ul>
-    <li><span class="badge badge-exclude">Exclude</span> 外部客户直接看到机器人或与机器人交互（客户不在内部群）</li>
-    <li><span class="badge badge-exclude">Exclude</span> 完全自动充值（千川开放 API 无在线支付接口）</li>
-    <li><span class="badge badge-exclude">Exclude</span> 返点计算、分成体系、客户账期（独立设计）</li>
-    <li><span class="badge badge-exclude">Exclude</span> 财务审批流程（当前运营先垫资后报销，无前置审批）</li>
-    <li><span class="badge badge-exclude">Exclude</span> iPad 协议 / PC Hook 等灰色外部群方案（不需要，已确认内部群）</li>
-  </ul>
-</div>
-
-<!-- 3. Architecture -->
-<div id="arch" class="section">
-  <h2>3. 技术架构 & 选型</h2>
-  
-  <h3>3.1 整体架构图</h3>
+<div class="section">
+  <h2>2. 核心链路</h2>
   <div class="flow">
-    <div class="flow-node fn-start">内部企微群</div>
-    <div class="fn-arrow">@</div>
-    <div class="flow-node fn-card">AI 智能机器人<br>（企微管理后台创建）</div>
-    <div class="fn-arrow">WebSocket</div>
-    <div class="flow-node fn-api">后端服务<br>Python + aibot-sdk</div>
-    <div class="fn-arrow">HTTP</div>
-    <div class="flow-node fn-api">千川开放平台 API</div>
-    <div class="fn-arrow">存</div>
-    <div class="flow-node fn-end">SQLite/Postgres<br>+ 图片存储</div>
+    <div class="flow-node fn-start">业务群<br>@机器人 发需求</div>
+    <div class="fn-arrow">→</div>
+    <div class="flow-node fn-core">识别<br>（正则 / OCR）</div>
+    <div class="fn-arrow">→</div>
+    <div class="flow-node fn-core">生成工单<br>入 SQLite</div>
+    <div class="fn-arrow">→</div>
+    <div class="flow-node fn-core">渲染 Excel<br>（内存，不落盘）</div>
+    <div class="fn-arrow">→</div>
+    <div class="flow-node fn-end">推送运营群<br>+ 回执发起人</div>
   </div>
-  
-  <h3>3.2 技术栈清单</h3>
-  <div class="tech-grid">
-    <div class="tech-card">
-      <div class="tc-name">企微 AI 智能机器人</div>
-      <div class="tc-version">官方原生 · API 模式</div>
-      <div class="tc-desc">管理后台一键创建，选 API 模式后绑定 WebSocket 回调。唯一入口，唯一出口。</div>
-    </div>
-    <div class="tech-card">
-      <div class="tc-name">wecom-aibot-sdk (Python)</div>
-      <div class="tc-version">v1.x · PyPI</div>
-      <div class="tc-desc">官方推荐 SDK，封装 WebSocket 长连接、消息分发、模板卡片收发、事件回调、文件下载解密。</div>
-    </div>
-    <div class="tech-card">
-      <div class="tc-name">后端服务语言</div>
-      <div class="tc-version">Python 3.10+</div>
-      <div class="tc-desc">轻量单体应用，无微服务需求。FastAPI 或纯 asyncio 即可。</div>
-    </div>
-    <div class="tech-card">
-      <div class="tc-name">数据库</div>
-      <div class="tc-version">SQLite（V1）→ Postgres（V2）</div>
-      <div class="tc-desc">充值单、状态、操作日志。V1 数据量小，SQLite 零运维。</div>
-    </div>
-    <div class="tech-card">
-      <div class="tc-name">图片存储</div>
-      <div class="tc-version">本地文件系统 / MinIO</div>
-      <div class="tc-desc">运营上传的充值凭证截图，按 order_id 目录归档。</div>
-    </div>
-    <div class="tech-card">
-      <div class="tc-name">千川开放平台</div>
-      <div class="tc-version">open.oceanengine.com</div>
-      <div class="tc-desc">账户查询 + 余额查询 + 充值记录查询。需要开发者权限 + OAuth 授权。</div>
-    </div>
-  </div>
-  
-  <h3>3.3 企微 AI 智能机器人 API 模式配置要点</h3>
-  <div class="alert-box alert-info">
-    <strong>创建步骤（约 30 分钟）</strong>：<br>
-    1. 登录企微管理后台 → 智能机器人 → 创建机器人 → 选择"API 模式"<br>
-    2. 记录 AppID、AppSecret、Token、EncodingAESKey<br>
-    3. 将机器人添加到内部充值群<br>
-    4. 后端用 aibot-sdk 配置以上参数 → 启动服务 → 机器人自动建立 WebSocket 长连接
-  </div>
-  
-  <h3>3.4 千川开放平台接入要点（V2+ 规划，当前 V1 不对接）</h3>
-  <p style="color:var(--gray-600);font-size:13px;">以下为调研阶段记录的可对接接口，供后续 V2+ 评估；当前 V1 由人工登录千川后台充值，<strong>不调用任何千川接口</strong>。</p>
-  <table>
-    <thead>
-      <tr><th>接口用途</th><th>API 路径</th><th>权限要求</th></tr>
-    </thead>
-    <tbody>
-      <tr><td>查询投放账户基本信息</td><td><code>open_api/2/agent/advertiser_info/query/</code></td><td>账户管理权限</td></tr>
-      <tr><td>查询账户余额</td><td><code>open_api/v3.0/charge/result/</code></td><td>资金与流水查询</td></tr>
-      <tr><td>代理商批量查余额</td><td><code>open_api/2/agent/adv/recharge/recharge_record/</code></td><td>代理商资金权限</td></tr>
-    </tbody>
-  </table>
-  <div class="alert-box alert-warn">
-    <strong>前置依赖</strong>：申请千川开发者账号后需要 OAuth 授权，让千川代理商账户授权我们的应用访问其下属投放账户。这一步需要客户配合（授权界面在千川后台）。
-  </div>
-  
-  <h3>3.5 aibot-sdk 事件处理器映射</h3>
-  <table>
-    <thead>
-      <tr><th>SDK 事件</th><th>触发场景</th><th>PRD 功能</th></tr>
-    </thead>
-    <tbody>
-      <tr><td><code>on_group_at_message</code></td><td>运营在内部群 @机器人 发文本</td><td>FR-01 指令解析与路由</td></tr>
-      <tr><td><code>on_private_message</code></td><td>运营单聊机器人</td><td>同 FR-01，支持单聊录单</td></tr>
-      <tr><td><code>on_template_card_event</code></td><td>运营点击按钮交互卡片</td><td>FR-01/06 状态流转</td></tr>
-      <tr><td><code>on_image_message</code></td><td>运营上传充值截图</td><td>FR-04 凭证归档</td></tr>
-      <tr><td><code>push_to_chat()</code></td><td>机器人主动推送</td><td>FR-03 指引卡、FR-05 状态通知</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<!-- 4. Model -->
-<div id="model" class="section">
-  <h2>4. 角色与对象模型</h2>
-  
-  <h3>4.1 角色定义</h3>
-  <table>
-    <thead>
-      <tr><th>角色</th><th>在本产品中的定位</th></tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td><strong>运营</strong></td>
-        <td>内部群的使用者，充值单的创建者、执行者、完成确认者。机器人的"用户"。</td>
-      </tr>
-      <tr>
-        <td><strong>客户</strong></td>
-        <td>不在内部群内。与本产品的交集：接收运营手动转发的充值完成通知。</td>
-      </tr>
-      <tr>
-        <td><strong>技术/财务</strong></td>
-        <td>可查询任意充值单记录。V1 无额外系统权限区分，依赖企微群内可见性。</td>
-      </tr>
-    </tbody>
-  </table>
-  
-  <h3>4.2 核心对象：充值单 (RechargeOrder)</h3>
-  <table>
-    <thead>
-      <tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr>
-    </thead>
-    <tbody>
-      <tr><td><code>order_id</code></td><td>string</td><td>系统生成</td><td>格式 <code>RC-YYYYMMDD-XXX</code>（例：RC-20261123-001）</td></tr>
-      <tr><td><code>customer_name</code></td><td>string</td><td>✅</td><td>客户/渠道方名称</td></tr>
-      <tr><td><code>platform</code></td><td>enum</td><td>✅</td><td><code>dy_qianchuan</code> / <code>xhs_ads</code></td></tr>
-      <tr><td><code>account_id</code></td><td>string</td><td>✅</td><td>广告账户 ID</td></tr>
-      <tr><td><code>recharge_amount</code></td><td>number</td><td>✅</td><td>充值金额（元），支持两位小数</td></tr>
-      <tr><td><code>balance_before</code></td><td>number</td><td>自动填充</td><td>充值前账户余额（千川 API 查得）</td></tr>
-      <tr><td><code>balance_after</code></td><td>number</td><td>P1 纳入</td><td>充值后账户余额（需运营手动确认后录入）</td></tr>
-      <tr><td><code>requester</code></td><td>string</td><td>系统填充</td><td>发起人企微 UserID</td></tr>
-      <tr><td><code>status</code></td><td>enum</td><td>系统填充</td><td>见 4.3 状态机</td></tr>
-      <tr><td><code>evidence_path</code></td><td>string</td><td>上传后填充</td><td>凭证图片存储路径</td></tr>
-      <tr><td><code>remark</code></td><td>string</td><td>❌</td><td>备注</td></tr>
-      <tr><td><code>created_at / updated_at</code></td><td>timestamp</td><td>系统填充</td><td>时间戳</td></tr>
-    </tbody>
-  </table>
-  
-  <h3>4.3 状态机（6 态）</h3>
-  <div style="display:flex; flex-wrap:wrap; gap:10px; padding:18px; background:var(--gray-50); border-radius:10px; align-items:center; justify-content:center;">
-    <span class="state-tag st-pending">① 待确认</span><span style="color:#9ca3af;">→</span>
-    <span class="state-tag st-confirmed">② 已确认</span><span style="color:#9ca3af;">→</span>
-    <span class="state-tag st-executing">③ 执行中</span><span style="color:#9ca3af;">→</span>
-    <span class="state-tag st-completed">④ 已完成</span>
-  </div>
-  
-  <table>
-    <thead>
-      <tr><th>状态</th><th>含义</th><th>谁触发</th><th>流转到</th></tr>
-    </thead>
-    <tbody>
-      <tr><td><span class="state-tag st-pending">待确认</span></td><td>需求已识别并预登记入表，等待业务核对信息（原卡为"待核对卡"）</td><td>机器人（点"确认登记"入表时）</td><td>已确认 / 已取消</td></tr>
-      <tr><td><span class="state-tag st-confirmed">已确认</span></td><td>业务核对通过，准备去第三方平台充值（原卡为"待充值卡"，含操作指引）</td><td>运营（按钮"核对通过"）</td><td>执行中 / 已取消</td></tr>
-      <tr><td><span class="state-tag st-executing">执行中</span></td><td>业务正在平台后台人工充值，等待回执截图（原卡为"充值中卡"）</td><td>运营（按钮"开始充值"）</td><td>已完成 / 执行失败 / 已取消</td></tr>
-      <tr><td><span class="state-tag st-completed">已完成</span></td><td>回执截图已归档，充值闭环</td><td>运营上传截图后自动</td><td>（终态）</td></tr>
-      <tr><td><span class="state-tag st-failed">执行失败</span></td><td>充值遇到问题需要重试</td><td>运营（发 <code>#失败 RC-XXX 原因</code> 指令）</td><td>执行中（重试）/ 已取消</td></tr>
-      <tr><td><span class="state-tag" style="background:#fee2e2;color:#b91c1c;">已取消</span></td><td>充值单放弃</td><td>运营（任意非终态点"取消订单"或 <code>#取消 RC-XXX</code>）</td><td>（终态）</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<!-- 5. Interaction Design -->
-<div id="interaction" class="section">
-  <h2>5. 交互设计</h2>
-  
-  <div class="alert-box alert-warn">
-    <strong>模板卡片能力边界（必须遵守）</strong>：企微模板卡片有 5 种类型（<code>text_notice / button_interaction / vote_interaction / multiple_interaction / news_notice</code>），<strong>没有自由文本输入框</strong>。所有自由输入（客户名称、账户 ID、金额）必须走文本消息。卡片仅用于：选择（下拉/按钮）、确认（按钮）、展示（通知）。
-  </div>
-  
-  <h3>5.1 完整交互流程 — 自然语言识别 + 卡片按钮全流程驱动</h3>
-
-  <div class="alert-box alert-info" style="margin-bottom:18px;">
-    <strong>核心机制</strong>：识别到充值需求后，机器人先<strong>预登记</strong>（暂不入表），发预登记确认卡；运营点「确认登记」才入表为 <code>pending</code>。之后每一步状态流转都<strong>在同一张原卡上原地变卡</strong>（<code>update_template_card</code>，全程 <code>button_interaction</code> 同类型），不另发新消息，群成员看到的是同一张卡随状态演进。
-  </div>
-
-  <p><strong>步骤 1：运营 @机器人 发自然语言或截图 → 机器人识别 + 预登记确认卡</strong></p>
-  <div class="bot-mock">
-    <div class="bot-msg user"><div class="sender">运营-小王</div>@充值助手 客户XX 账户1234567 千川 加款 5000</div>
-    <div class="bot-msg bot"><div class="sender">充值助手</div>识别到充值需求，请核对信息：
-      <div class="card-mock">
-        <div class="cm-title">充值需求预登记</div>
-        <div class="cm-row"><span class="cm-label">客户</span><span class="cm-value">XX广告</span></div>
-        <div class="cm-row"><span class="cm-label">平台</span><span class="cm-value">抖音千川</span></div>
-        <div class="cm-row"><span class="cm-label">账户 ID</span><span class="cm-value">1234567</span></div>
-        <div class="cm-row"><span class="cm-label">充值金额</span><span class="cm-value">¥5,000.00</span></div>
-        <div class="cm-btns">
-          <span class="cm-btn primary">确认登记</span>
-          <span class="cm-btn secondary">改金额</span>
-          <span class="cm-btn secondary">改账户</span>
-          <span class="cm-btn danger">取消</span>
-        </div>
-      </div>
-      <div style="font-size:12px; color:#6b7280; margin-top:6px;">也可直接发充值截图，机器人会 OCR 识别后生成同样的确认卡</div>
-    </div>
-  </div>
-
-  <p><strong>步骤 2：点「确认登记」→ 原卡原地变「待核对卡」（pending，已入表）</strong></p>
-  <div class="bot-mock">
-    <div class="bot-msg bot"><div class="sender">充值助手</div>
-      <div class="card-mock">
-        <div class="cm-title">充值单已登记，待业务核对</div>
-        <div class="cm-row"><span class="cm-label">编号</span><span class="cm-value">RC-20261125-001</span></div>
-        <div class="cm-row"><span class="cm-label">客户</span><span class="cm-value">XX广告</span></div>
-        <div class="cm-row"><span class="cm-label">平台</span><span class="cm-value">抖音千川</span></div>
-        <div class="cm-row"><span class="cm-label">账户 ID</span><span class="cm-value">1234567</span></div>
-        <div class="cm-row"><span class="cm-label">充值金额</span><span class="cm-value">¥5,000.00</span></div>
-        <div class="cm-btns">
-          <span class="cm-btn primary">核对通过</span>
-          <span class="cm-btn danger">取消订单</span>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <p><strong>步骤 3：点「核对通过」→ 原卡原地变「待充值卡」（confirmed，含操作指引）</strong></p>
-  <div class="bot-mock">
-    <div class="bot-msg bot"><div class="sender">充值助手</div>
-      <div class="card-mock">
-        <div class="cm-title">信息已确认，请前往平台充值</div>
-        <div style="font-size:12px; line-height:1.9; color:#374151; margin-bottom:10px;">
-          千川充值操作指引：<br>
-          1. 登录千川广告后台 → 财务中心 → 账户充值<br>
-          2. 确认充值账户：<code>1234567</code>，输入金额：<code>5000</code><br>
-          3. 完成支付后截图，发图给我归档（可带订单号 <code>RC-20261125-001</code> 精确归档）
-        </div>
-        <div class="cm-btns">
-          <span class="cm-btn primary">开始充值</span>
-          <span class="cm-btn danger">取消订单</span>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <p><strong>步骤 4：点「开始充值」→ 原卡原地变「充值中卡」（executing）</strong></p>
-  <div class="bot-mock">
-    <div class="bot-msg bot"><div class="sender">充值助手</div>
-      <div class="card-mock">
-        <div class="cm-title">充值执行中，等待回执</div>
-        <div style="font-size:12px; color:#374151;">业务正在千川后台人工充值，完成后请上传充值成功截图（单聊发图，或群里 @机器人 发 "RC-XXX" + 截图）。</div>
-        <div class="cm-btns">
-          <span class="cm-btn secondary">查看详情</span>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <p><strong>步骤 5：上传回执截图 → 归档完成 → 推完成通知卡（completed）</strong></p>
-  <div class="bot-mock">
-    <div class="bot-msg user"><div class="sender">运营-小王</div>（单聊发图，或群里 @机器人 发 "RC-20261125-001" + 截图）</div>
-    <div class="bot-msg bot"><div class="sender">充值助手</div>
-      <strong>充值单 RC-20261125-001 已完成</strong><br>
-      凭证已归档，状态：<span class="state-tag st-completed">已完成</span>
-      <div class="card-mock" style="margin-top:8px;">
-        <div class="cm-title">客户通知模板</div>
-        <div style="font-size:12px; color:#374151; background:#f3f4f6; padding:8px 10px; border-radius:4px;">
-          您好 XX 广告，千川账户 1234567 充值 ¥5,000 已到账，如有余额查询需要随时联系我们。
-        </div>
-        <div class="cm-btns">
-          <span class="cm-btn primary">复制模板</span>
-          <span class="cm-btn secondary">查看详情</span>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <h3>5.2 完整交互流程 — 快速指令模式</h3>
-  <p>熟练运营可一步到位，跳过所有卡片引导：</p>
-  <div class="bot-mock">
-    <div class="bot-msg user"><div class="sender">运营-小王</div>@充值助手 #充值 平台=千川 客户=XX广告 账户=1234567 金额=5000</div>
-    <div class="bot-msg bot"><div class="sender">充值助手</div>
-      解析成功，请核对信息（千川余额请人工在后台确认），生成与 5.1 相同的预登记确认卡：
-      <div class="cm-btns" style="margin-top:8px;">
-        <span class="cm-btn primary">确认登记</span>
-        <span class="cm-btn danger">取消</span>
-      </div>
-    </div>
-  </div>
-  
-  <h3>5.3 交互流程总结图</h3>
-  <div class="flow" style="flex-direction:column; align-items:stretch; gap:4px;">
-    <div class="flow-node fn-start" style="width:100%;">① 运营 @机器人 发自然语言 / 截图 / <code>#充值</code> 快进</div>
-    <div class="fn-arrow" style="text-align:center;">↓</div>
-    <div class="flow-node fn-card" style="width:100%;">② 机器人识别（正则 / 腾讯云 OCR / 指令解析）→ 预登记（内存）→ 发预登记确认卡</div>
-    <div class="fn-arrow" style="text-align:center;">↓</div>
-    <div class="flow-node fn-card" style="width:100%;">③ 点「确认登记」→ 入表 pending → <strong>update 原卡</strong>为「待核对卡」</div>
-    <div class="fn-arrow" style="text-align:center;">↓</div>
-    <div class="flow-node fn-card" style="width:100%;">④ 点「核对通过」→ confirmed → <strong>update 原卡</strong>为「待充值卡」（含操作指引）</div>
-    <div class="fn-arrow" style="text-align:center;">↓</div>
-    <div class="flow-node fn-card" style="width:100%;">⑤ 点「开始充值」→ executing → <strong>update 原卡</strong>为「充值中卡」</div>
-    <div class="fn-arrow" style="text-align:center;">↓</div>
-    <div class="flow-node fn-end" style="width:100%;">⑥ 上传回执截图（带 RC-XXX 精确归档）→ 凭证归档 → completed → 推完成通知卡</div>
-  </div>
-  <div class="alert-box alert-warn" style="margin-top:12px;">
-    步骤 ③~⑤ 全程在<strong>同一张原卡</strong>上 <code>update_template_card</code> 原地变卡，要求前后 <code>card_type</code> 必须一致（统一用 <code>button_interaction</code>）；换类型会报 42045。
-  </div>
-  
-  <h3>5.4 快捷指令完整清单</h3>
-  <table>
-    <thead>
-      <tr><th>指令</th><th>参数格式</th><th>功能</th><th>卡片交互</th></tr>
-    </thead>
-    <tbody>
-      <tr><td><code>#充值</code></td><td>快进模式：<code>平台=千川 客户=XX 账户=ID 金额=N</code>；自然语言或截图无需指令</td><td>识别需求并预登记</td><td>预登记确认卡 → 确认登记 → 待核对/待充值/充值中 原卡原地变卡</td></tr>
-      <tr><td><code>#查询</code></td><td><code>RC-20261123-001</code> 或 <code>客户名称</code></td><td>查充值单详情</td><td>text_notice 结果卡</td></tr>
-      <tr><td><code>#指引</code></td><td>充值单编号</td><td>重新获取平台操作指引</td><td>text_notice 指引卡</td></tr>
-      <tr><td><code>#我的充值</code></td><td>无</td><td>查本人近 7 天充值列表</td><td>text_notice 列表</td></tr>
-      <tr><td><code>#取消</code></td><td>充值单编号 + 可选取消原因</td><td>取消充值单</td><td>button_interaction 二次确认</td></tr>
-      <tr><td><code>#失败</code></td><td>充值单编号 + 失败原因</td><td>标记执行失败</td><td>text 回复确认</td></tr>
-      <tr><td><code>#帮助</code></td><td>无</td><td>显示所有指令说明</td><td>text 消息</td></tr>
-    </tbody>
-  </table>
-  
-  <h3>5.5 模板卡片选型指南</h3>
-  <table>
-    <thead>
-      <tr><th>场景</th><th>卡片类型</th><th>原因</th></tr>
-    </thead>
-    <tbody>
-      <tr><td>预登记确认卡</td><td><code>button_interaction</code>（4 按钮）</td><td>确认登记 / 改金额 / 改账户 / 取消</td></tr>
-      <tr><td>全流程状态卡（待核对 / 待充值 / 充值中）</td><td>统一 <code>button_interaction</code></td><td>需用 <code>update_template_card</code> 在原卡原地串联，<code>card_type</code> 必须前后一致，换类型报 42045</td></tr>
-      <tr><td>充值指引展示</td><td>嵌在「待充值卡」（<code>button_interaction</code>）的 desc 字段</td><td>事件帧 update 要求同类型，不能切到 <code>text_notice</code>（否则报 42045）</td></tr>
-      <tr><td>充值完成通知 + 模板</td><td><code>button_interaction</code>（2 按钮）</td><td>消息帧被动 reply，"复制模板 / 查看详情"需点击回调</td></tr>
-      <tr><td>查看详情 / 查询结果</td><td>markdown 文本（非卡片）</td><td>事件帧不能被动 reply 卡片（846605），主动 <code>send_message</code> 推卡片报 42045，故详情走 markdown</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<!-- 6. Functional Requirements -->
-<div id="fr" class="section">
-  <h2>6. 功能需求</h2>
-  
-  <!-- FR-01 -->
-  <div class="feature-block">
-    <div class="feature-head">
-      <span class="feature-id">FR-01</span>
-      <span class="feature-title">充值单创建 — 自然语言 / OCR 识别 + 预登记</span>
-      <span class="badge badge-p0">P0</span>
-      <span class="badge badge-func">入口</span>
-    </div>
-    <div class="feature-body">
-      <h4>触发方式</h4>
-      <ul>
-        <li>内部群 / 单聊 <strong>自然语言文本</strong>（如"客户XX 账户1234567 千川 加款 5000"，群聊需 @机器人）</li>
-        <li>内部群 / 单聊 <strong>充值截图</strong>（腾讯云 OCR 识别；群聊需 @机器人 + 文字触发 mixed 帧）</li>
-        <li><code>#充值 平台=千川 客户=XX 账户=123 金额=5000</code> 快进指令（补充入口）</li>
-      </ul>
-      <h4>处理规则</h4>
-      <table>
-        <thead><tr><th>场景</th><th>机器人行为</th></tr></thead>
-        <tbody>
-          <tr><td>自然语言文本</td><td><code>recharge_detector</code> 正则识别字段 → 预登记（内存，不入表）→ 发预登记确认卡</td></tr>
-          <tr><td>充值截图</td><td>腾讯云 OCR 解析 → 预登记 → 发预登记确认卡（识别置信度低时提示人工核对）</td></tr>
-          <tr><td><code>#充值</code> 快进</td><td>解析键值参数 → 预登记 → 发预登记确认卡</td></tr>
-          <tr><td>预登记确认卡点「确认登记」</td><td>生成唯一 order_id → 落库 status=pending → <strong>update 原卡</strong>为「待核对卡」</td></tr>
-          <tr><td>预登记确认卡点「改金额 / 改账户」</td><td>引导运营发文本修正对应字段后重新生成确认卡</td></tr>
-          <tr><td>预登记确认卡点「取消」</td><td>丢弃预登记记录，不落库</td></tr>
-          <tr><td>校验失败（金额非正 / 账户格式错 / 平台不识别）</td><td>文本回复明确错误 + 引导修正</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-  
-  <!-- FR-02 -->
-  <div class="feature-block">
-    <div class="feature-head">
-      <span class="feature-id">FR-02</span>
-      <span class="feature-title">状态机流转 — 按钮交互驱动</span>
-      <span class="badge badge-p0">P0</span>
-      <span class="badge badge-func">核心</span>
-    </div>
-    <div class="feature-body">
-      <h4>状态流转触发</h4>
-      <table>
-        <thead><tr><th>前置状态</th><th>触发方式</th><th>后置状态</th><th>卡片按钮 key</th></tr></thead>
-        <tbody>
-          <tr><td>（预登记）</td><td>运营点「确认登记」</td><td>入表 pending 待确认</td><td><code>pc_confirm:{task_id}</code></td></tr>
-          <tr><td>pending 待确认</td><td>运营点「核对通过」</td><td>confirmed 已确认</td><td><code>pr_approve:{order_id}</code></td></tr>
-          <tr><td>pending 待确认</td><td>运营点「取消订单」</td><td>cancelled 已取消</td><td><code>pr_cancel:{order_id}</code></td></tr>
-          <tr><td>confirmed 已确认</td><td>运营点「开始充值」</td><td>executing 执行中</td><td><code>cr_start:{order_id}</code></td></tr>
-          <tr><td>confirmed 已确认</td><td>运营点「取消订单」</td><td>cancelled 已取消</td><td><code>cr_cancel:{order_id}</code></td></tr>
-          <tr><td>executing 执行中</td><td>运营上传回执截图（带 RC-XXX 精确归档，或按发起人匹配）</td><td>completed 已完成</td><td>（自动，非按钮）</td></tr>
-          <tr><td>executing 执行中</td><td>运营发 <code>#失败 RC-XXX 原因</code></td><td>failed 执行失败</td><td>文本指令</td></tr>
-          <tr><td>任意非终态</td><td>运营发 <code>#取消 RC-XXX</code></td><td>cancelled 已取消</td><td>文本指令</td></tr>
-        </tbody>
-      </table>
-      <h4>卡片更新机制</h4>
-      <p>状态流转全程在<strong>同一张原卡</strong>上调用 <code>update_template_card</code> 原地变卡串联，要求前后 <code>card_type</code> 一致（统一 <code>button_interaction</code>，换类型报 42045）。事件帧（按钮点击）上不能被动 reply（846605），但 <code>update_template_card</code> 走独立通道可在事件帧调用，需 5 秒内、task_id 与原卡一致。</p>
-    </div>
-  </div>
-  
-  <!-- FR-03 -->
-  <div class="feature-block">
-    <div class="feature-head">
-      <span class="feature-id">FR-03</span>
-      <span class="feature-title">千川充值执行 — 人工操作，系统 mock</span>
-      <span class="badge badge-p0">P0</span>
-      <span class="badge badge-func">外部 API</span>
-    </div>
-    <div class="feature-body">
-      <h4>当前定位（V1）</h4>
-      <div class="alert-box alert-warn">
-        <strong>不对接千川真实 API。</strong>executing 阶段由运营人工登录千川后台完成充值，系统只负责订单的状态流转与回执归档。千川余额、到账结果均由人工在截图回执中核对，系统不查询、不校验真实余额。
-      </div>
-      <h4>金额校验（本地规则，与千川无关）</h4>
-      <table>
-        <thead><tr><th>规则</th><th>失败处理</th></tr></thead>
-        <tbody>
-          <tr><td>充值金额必须为正数</td><td>提示金额非法，要求重新输入</td></tr>
-          <tr><td>同账户没有其他执行中状态的充值单</td><td>冲突检测 → 提示已有在途单</td></tr>
-        </tbody>
-      </table>
-      <h4>后续规划（V2+，不在本期）</h4>
-      <p>若后续接入千川开放平台 API，可在 confirmed→executing 时自动发起充值、自动查询余额与到账结果；届时本 FR 重新评估。</p>
-    </div>
-  </div>
-  
-  <!-- FR-04 -->
-  <div class="feature-block">
-    <div class="feature-head">
-      <span class="feature-id">FR-04</span>
-      <span class="feature-title">凭证上传归档</span>
-      <span class="badge badge-p0">P0</span>
-      <span class="badge badge-func">存储</span>
-    </div>
-    <div class="feature-body">
-      <h4>上传方式</h4>
-      <ul>
-        <li><strong>单聊</strong>：直接发图片即可（image 帧，<code>on_image_message</code> 捕获）</li>
-        <li><strong>群聊</strong>：必须 @机器人 + 文字（触发 mixed 帧）下发；群聊纯图片不推送，机器人收不到</li>
-        <li>支持带订单号文字（如 <code>RC-20261125-003</code>）精确归档指定单，支持代充人归档非本人发起的单</li>
-      </ul>
-      <h4>关联充值单（优先级从高到低）</h4>
-      <table>
-        <thead><tr><th>场景</th><th>机器人行为</th></tr></thead>
-        <tbody>
-          <tr><td>文本含 <code>RC-XXX</code> 且该单存在、状态为 executing</td><td>精确归档该单 → completed → 推完成通知卡（<strong>不校验是否本人发起</strong>，支持代充）</td></tr>
-          <tr><td>文本含 <code>RC-XXX</code> 但该单不存在</td><td>回复"未找到充值单 RC-XXX"，不归档</td></tr>
-          <tr><td>文本含 <code>RC-XXX</code> 但状态非 executing</td><td>回复"该单非执行中状态，不能归档"，不归档</td></tr>
-          <tr><td>无订单号，但发图人有 executing 单</td><td>按发起人取本人最新一笔 executing 单归档（<code>find_active_order_by_requester</code>）</td></tr>
-          <tr><td>无订单号，发图人也无 executing 单</td><td>回退 OCR 识别，尝试作为新充值单预登记</td></tr>
-          <tr><td>图片下载失败（media_id 过期 / 格式不支持）</td><td>提示重新上传（media_id 3 天内有效）</td></tr>
-        </tbody>
-      </table>
-      <h4>存储策略</h4>
-      <p>图片下载到本地 <code>evidence/{order_id}/evidence_{timestamp}.png</code>，数据库 <code>evidence_path</code> 存相对路径，订单状态置为 completed，<code>state_log</code> 记录流转。</p>
-    </div>
-  </div>
-  
-  <!-- FR-05 -->
-  <div class="feature-block">
-    <div class="feature-head">
-      <span class="feature-id">FR-05</span>
-      <span class="feature-title">状态查询 — #查询 / #我的充值</span>
-      <span class="badge badge-p0">P0</span>
-      <span class="badge badge-func">高频指令</span>
-    </div>
-    <div class="feature-body">
-      <h4>#查询 充值单编号</h4>
-      <p>返回完整充值单详情卡，包含：状态、客户、平台、账户、金额、当前余额、创建时间、时间线。</p>
-      <h4>#查询 客户名称</h4>
-      <p>返回该客户最近 5 笔充值单列表（order_id + 平台 + 金额 + 状态）。</p>
-      <h4>#我的充值</h4>
-      <p>返回发起人近 7 天的所有充值单列表，按时间倒序。</p>
-      <h4>查询结果卡示例（text_notice）</h4>
-      <div class="bot-mock">
-        <div class="bot-msg bot"><div class="sender">充值助手</div>
-          <strong>充值单 RC-20261123-001</strong><br>
-          <span class="state-tag st-completed">已完成</span> · 创建于 11-23 09:12
-          <div style="margin-top:8px; font-size:12px; line-height:1.9;">
-            客户：XX广告<br>
-            平台：抖音千川<br>
-            账户：1234567<br>
-            充值：¥5,000.00<br>
-            充值前余额：¥12,300.00<br>
-            发起人：运营-小王
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-  
-  <!-- FR-06 -->
-  <div class="feature-block">
-    <div class="feature-head">
-      <span class="feature-id">FR-06</span>
-      <span class="feature-title">客户通知模板自动生成</span>
-      <span class="badge badge-p0">P0</span>
-      <span class="badge badge-func">辅助</span>
-    </div>
-    <div class="feature-body">
-      <h4>设计原因</h4>
-      <p>机器人无法直接通知客户（客户不在内部群）。但每次充值完成后，机器人根据充值单信息自动生成一段客户话术，运营一键复制发送。</p>
-      <h4>模板</h4>
-      <table>
-        <thead><tr><th>触发场景</th><th>模板内容</th></tr></thead>
-        <tbody>
-          <tr><td>充值完成（千川）</td><td><code>您好 {客户名}，千川账户 {account_id} 充值 ¥{amount} 已到账，余额 ¥{balance}，如需查询随时联系。</code></td></tr>
-          <tr><td>充值完成（小红书）</td><td><code>您好 {客户名}，小红书聚光账户 {account_id} 充值 ¥{amount} 已到账，如需查询随时联系。</code></td></tr>
-          <tr><td>充值取消</td><td><code>您好 {客户名}，抱歉 {platform} 账户 {account_id} 本次充值已取消，如需重新发起请联系我。</code></td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-  
-  <!-- FR-07 -->
-  <div class="feature-block">
-    <div class="feature-head">
-      <span class="feature-id">FR-07</span>
-      <span class="feature-title">多平台指引差异化</span>
-      <span class="badge badge-p0">P0</span>
-      <span class="badge badge-func">辅助</span>
-    </div>
-    <div class="feature-body">
-      <h4>抖音千川指引</h4>
-      <ol>
-        <li>登录千川广告后台 → 左侧菜单 → 财务中心 → 账户充值</li>
-        <li>确认充值账户 = 充值单 account_id</li>
-        <li>输入金额 = 充值单 amount</li>
-        <li>选择支付方式完成支付</li>
-        <li>支付成功截图（需包含账户余额变化）</li>
-      </ol>
-      <h4>小红书聚光指引（V1 占位，后续补全）</h4>
-      <p>小红书聚光平台的充值路径待确认 <span class="assumption" style="background:#e0e7ff;color:#3730a3;padding:1px 6px;border-radius:3px;font-size:11px;">[Assumption, TBD]</span>。V1 先不做指引差异化，统一引导运营手动操作。</p>
-    </div>
+  <div class="alert alert-info">
+    两个群的角色：<strong>来源群</strong>接收需求（必须真 @机器人才会推送消息）；<strong>目标群</strong>接收 Excel 工单（机器人必须已加入该群）。
   </div>
 </div>
 
-<!-- 7. Shared Rules -->
-<div id="rules" class="section">
-  <h2>7. 共享规则与异常处理</h2>
-  
-  <h3>7.1 编号生成</h3>
-  <p>格式 <code>RC-YYYYMMDD-XXX</code>。后端用数据库自增序列保证同一天不重复。编号由机器人生成，运营不可修改。</p>
-  
-  <h3>7.2 金额格式</h3>
+<div class="section">
+  <h2>3. 功能需求</h2>
+
+  <h3>3.1 识别入口</h3>
+  <table>
+    <thead><tr><th>入口</th><th>触发方式</th><th>识别引擎</th></tr></thead>
+    <tbody>
+      <tr><td>群聊自然语言</td><td>来源群里点选真 @机器人 发文字</td><td>关键词词典 + 正则抽取（平台 / 账户 / 金额 / 客户）</td></tr>
+      <tr><td>群聊图文</td><td>来源群 @机器人 + 图片 + 文字（纯图不推送）</td><td>腾讯云 OCR + 同上正则</td></tr>
+      <tr><td>单聊截图</td><td>直接和机器人单聊发截图</td><td>腾讯云 OCR + 同上正则</td></tr>
+    </tbody>
+  </table>
+  <p>命中充值语义（有金额 + 平台或账户）后，直接生成工单并推送，不做二次确认。未命中则静默，不在群里随意插话。</p>
+
+  <h3>3.2 金额识别</h3>
   <ul>
-    <li>存储单位：元，支持两位小数</li>
-    <li>展示统一：千分位 + ¥ 前缀（如 <code>¥5,000.00</code>）</li>
-    <li>最大值 ¥500,000 <span class="assumption" style="background:#e0e7ff;color:#3730a3;padding:1px 6px;border-radius:3px;font-size:11px;">[Assumption, TBD]</span></li>
+    <li>支持 <code>5000</code> / <code>¥5,000</code> / <code>47,500.00</code> 等格式</li>
+    <li>支持单位缩写归一化：<code>3千</code> / <code>2万</code> / <code>5k</code> / <code>5w</code></li>
+    <li>账户号与金额会自动区分，避免把账户 ID 误当金额</li>
   </ul>
-  
-  <h3>7.3 并发冲突</h3>
-  <p>同一 <code>account_id</code> 不允许存在多条"执行中"状态的充值单。冲突时机器人拦截并提示：</p>
-  <p><code>⚠️ 账户 1234567 已有执行中的充值单 RC-20261123-001，请勿重复发起</code></p>
-  
-  <h3>7.4 权限边界</h3>
+
+  <h3>3.3 工单生成与推送</h3>
+  <ol>
+    <li>生成唯一编号 <code>RC-YYYYMMDD-NNN</code>（当天自增），写入 SQLite</li>
+    <li>内存渲染单笔 Excel 工单（7 列），<strong>不落盘</strong></li>
+    <li>上传到企微媒体服务器换取 <code>media_id</code></li>
+    <li>推送文件到目标运营群</li>
+    <li>回复发起人一条 markdown 回执（含工单号、客户、金额）</li>
+  </ol>
+  <p>字段缺失（如未识别到平台）不阻塞推送，缺失项写入工单备注，运营拿到后人工补全。</p>
+</div>
+
+<div class="section">
+  <h2>4. 充值工单字段（Excel 7 列）</h2>
   <table>
-    <thead><tr><th>操作</th><th>发起人</th><th>其他运营</th><th>备注</th></tr></thead>
+    <thead><tr><th>列</th><th>来源</th><th>说明</th></tr></thead>
     <tbody>
-      <tr><td>查询任意充值单</td><td>✅</td><td>✅</td><td>内部群内所有成员可见</td></tr>
-      <tr><td>取消 / 标记失败 / 状态流转按钮</td><td>✅</td><td>🚫</td><td>只能操作自己的充值单</td></tr>
-      <tr><td>上传凭证归档</td><td>✅</td><td>✅（带单号时）</td><td>带 <code>RC-XXX</code> 精确归档不校验是否本人，支持代充；无单号时仅按发起人归档本人单</td></tr>
-      <tr><td>创建充值单</td><td>✅</td><td>✅</td><td>任意运营都可创建</td></tr>
+      <tr><td>订单号</td><td>系统生成</td><td><code>RC-YYYYMMDD-NNN</code>，当天自增</td></tr>
+      <tr><td>客户</td><td>识别抽取</td><td>无标签时可能抽偏，原文存 <code>source_text</code> 备查</td></tr>
+      <tr><td>平台</td><td>识别抽取</td><td><code>dy_qianchuan</code>（抖音千川）/ <code>xhs_ads</code>（小红书聚光）</td></tr>
+      <tr><td>账户ID</td><td>识别抽取</td><td>6-12 位纯数字串</td></tr>
+      <tr><td>充值金额</td><td>识别抽取</td><td>元单位，展示格式 <code>¥#,##0.00</code></td></tr>
+      <tr><td>发起人</td><td>消息帧</td><td>企微 userid</td></tr>
+      <tr><td>创建时间</td><td>系统生成</td><td><code>YYYY-MM-DD HH:MM:SS</code></td></tr>
     </tbody>
   </table>
-  
-  <h3>7.5 超时提醒</h3>
+</div>
+
+<div class="section">
+  <h2>5. 技术架构</h2>
   <table>
-    <thead><tr><th>状态</th><th>超时阈值</th><th>机器人行为</th></tr></thead>
+    <thead><tr><th>组件</th><th>选型</th><th>说明</th></tr></thead>
     <tbody>
-      <tr><td>待确认</td><td>30 分钟</td><td>群内 @发起人："RC-XXX 等待确认已 30 分钟，是否需要取消？"</td></tr>
-      <tr><td>执行中</td><td>2 小时</td><td>群内 @发起人："RC-XXX 执行中已 2 小时，是否遇到问题？"</td></tr>
+      <tr><td>机器人</td><td>企微 AI 智能机器人（API 模式）</td><td>管理后台创建，绑定 WebSocket 长连接</td></tr>
+      <tr><td>SDK</td><td><code>wecom-aibot-sdk</code></td><td>封装长连接、消息分发、文件上传下载</td></tr>
+      <tr><td>语言</td><td>Python 3.10+</td><td>asyncio 单体，无外部服务依赖</td></tr>
+      <tr><td>数据库</td><td>SQLite</td><td>零运维，存工单表</td></tr>
+      <tr><td>Excel</td><td><code>openpyxl</code></td><td>内存渲染 xlsx 字节流</td></tr>
+      <tr><td>OCR</td><td>腾讯云通用文字识别</td><td>图片 → 文本，再走同一识别器</td></tr>
     </tbody>
   </table>
-  <p class="alert-box alert-info" style="margin-top:8px;">超时提醒后端通过定时任务实现（celery beat 或简单的 asyncio 定时）。</p>
-  
-  <h3>7.6 审计留痕</h3>
+  <div class="alert alert-info">
+    进程保活：配置 SDK 无限重连 + 外层守护循环，网络抖动或崩溃后自动重建连接，日志追加写入 <code>bot_run.log</code>。
+  </div>
+</div>
+
+<div class="section">
+  <h2>6. 前置条件</h2>
+  <table>
+    <thead><tr><th>事项</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>企微 AI 智能机器人</td><td>管理后台创建并选 API 模式，记录 <code>BOT_ID</code> / <code>BOT_SECRET</code></td></tr>
+      <tr><td>来源群</td><td>机器人已加入，业务在此群 @机器人 发需求</td></tr>
+      <tr><td>目标运营群</td><td>机器人已加入，<code>WORKORDER_DISPATCH_CHATID</code> 配置正确</td></tr>
+      <tr><td>腾讯云 OCR</td><td>开通通用文字识别，配置 <code>SecretId</code> / <code>SecretKey</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="section">
+  <h2>7. 已知限制</h2>
+  <table>
+    <thead><tr><th>项</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>群聊消息必须真 @</td><td>手打 @ 不触发推送，必须从弹出列表点选机器人成员</td></tr>
+      <tr><td>群聊图片必须带文字</td><td>纯图片帧不下发，必须 @机器人 + 文字才以 mixed 帧推送</td></tr>
+      <tr><td>不对接充值平台 API</td><td>充值由运营在第三方平台人工操作，系统只负责识别需求并出工单</td></tr>
+      <tr><td>客户名识别依赖上下文</td><td>无"客户 / 给"等标签时可能抽偏，原文已存档备查</td></tr>
+      <tr><td>无状态流转与归档</td><td>当前最简版不做订单状态跟踪、凭证归档、超时提醒（见后续规划）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="section">
+  <h2>8. 后续规划（待补充）</h2>
+  <div class="alert future">
+    以下为预留方向，尚未实现，后续按需评估补充：
+  </div>
   <ul>
-    <li>每次状态变更记录：<code>{order_id, from_status, to_status, operator_userid, timestamp}</code></li>
-    <li>每次凭证归档记录：<code>{order_id, operator_userid, evidence_path, timestamp}</code>（便于排查串单问题）</li>
-    <li>凭证图片永久关联充值单，不可单独删除</li>
+    <li>订单状态流转（待确认 → 执行中 → 已完成）与状态查询指令</li>
+    <li>充值凭证截图归档，按订单号关联存证</li>
+    <li>超时提醒（长时间未处理的工单群内 @发起人）</li>
+    <li>同账户在途单并发冲突检测</li>
+    <li>客户通知话术模板自动生成</li>
+    <li>历史工单按客户 / 时间段导出</li>
   </ul>
 </div>
 
-<!-- 8. Prerequisites -->
-<div id="pre" class="section">
-  <h2>8. 前置条件 & 依赖清单</h2>
-  
-  <h3>8.1 开发前必须搞定</h3>
-  <table>
-    <thead>
-      <tr><th>#</th><th>事项</th><th>负责人</th><th>预计耗时</th><th>状态</th></tr>
-    </thead>
-    <tbody>
-      <tr><td>1</td><td>企微管理后台创建<strong>内部充值群</strong>（仅内部成员，无客户）</td><td>企微管理员</td><td>10 分钟</td><td>🔲 待做</td></tr>
-      <tr><td>2</td><td>创建 AI 智能机器人 → 选 API 模式 → 绑定到内部群</td><td>企微管理员</td><td>30 分钟</td><td>🔲 待做</td></tr>
-      <tr><td>3</td><td>记录机器人 AppID / AppSecret / Token / EncodingAESKey</td><td>技术</td><td>—</td><td>🔲 待做</td></tr>
-      <tr><td>4</td><td>申请<strong>千川开放平台</strong>开发者账号</td><td>技术 + 业务</td><td>1-2 天（审核）</td><td>🔲 待做</td></tr>
-      <tr><td>5</td><td>千川代理商账户完成 OAuth 授权（让应用能查下属投放账户）</td><td>业务对接客户</td><td>1 天</td><td>🔲 待做</td></tr>
-      <tr><td>6</td><td>确认<strong>千川最低充值金额</strong>和<strong>充值流程截图</strong>（指引卡的依据）</td><td>运营</td><td>半天</td><td>🔲 待做</td></tr>
-    </tbody>
-  </table>
-  
-  <h3>8.2 技术依赖（pip/npm）</h3>
-  <div class="tech-grid">
-    <div class="tech-card">
-      <div class="tc-name">wecom-aibot-sdk</div>
-      <div class="tc-version">pip install wecom-aibot-sdk</div>
-      <div class="tc-desc">企微 AI 机器人官方 Python SDK，WebSocket + 模板卡片 + 文件下载</div>
-    </div>
-    <div class="tech-card">
-      <div class="tc-name">requests / httpx</div>
-      <div class="tc-version">pip install httpx</div>
-      <div class="tc-desc">调用千川开放 HTTP API</div>
-    </div>
-    <div class="tech-card">
-      <div class="tc-name">aiofiles</div>
-      <div class="tc-version">pip install aiofiles</div>
-      <div class="tc-desc">异步文件写入（存凭证图片）</div>
-    </div>
-  </div>
-</div>
-
-<!-- 9. Limits & Risks -->
-<div id="limit" class="section">
-  <h2>9. 已知限制 & 风险说明</h2>
-  
-  <h3>9.1 企微 API 限制（必须接受）</h3>
-  <table>
-    <thead>
-      <tr><th>限制项</th><th>影响</th><th>应对</th></tr>
-    </thead>
-    <tbody>
-      <tr><td>模板卡片没有自由文本输入框</td><td>客户名称/金额/账户 ID 必须走文本消息</td><td>对话分步引导 + 快进指令格式</td></tr>
-      <tr><td>模板卡片按钮点击者仅限点击者本人看到更新</td><td>多人在群里看不到同一个卡片的按钮状态</td><td>这是正确行为——每人看到自己的交互状态</td></tr>
-      <tr><td>模板卡片 response_code 72 小时有效、单次使用</td><td>一个卡片只能更新一次</td><td>按设计一次点击足够，不需要多次更新</td></tr>
-      <tr><td>图片 media_id 3 天内有效</td><td>运营发图后机器人 3 天内不处理则拉不到图</td><td>V1 场景下不构成问题（上传后立即归档）</td></tr>
-      <tr><td>AI 智能机器人仅支持内部群</td><td>客户不在群里，机器人无法触达</td><td>客户通知改为运营手动复制发送（FR-06）</td></tr>
-      <tr><td>事件帧（按钮点击）不能被动 reply</td><td>点按钮后直接 reply 报 846605</td><td>按钮交互一律走 <code>update_template_card</code> 原地变卡；需发新内容时在事件帧用 <code>send_message</code> 推 markdown</td></tr>
-      <tr><td><code>update_template_card</code> 要求 card_type 与原卡一致</td><td>换类型（如 button→text_notice）报 42045</td><td>全流程状态卡统一用 <code>button_interaction</code></td></tr>
-      <tr><td>主动 <code>send_message</code> 不能推 template_card</td><td>推卡片报 42045，只能推 markdown</td><td>"查看详情"等主动推送走 markdown 文本</td></tr>
-      <tr><td>被动回复仅支持 markdown</td><td>被动 reply 发 text 报 40008</td><td>所有被动回复统一用 markdown</td></tr>
-      <tr><td>群聊纯图片不推送</td><td>群里单发图机器人收不到，必须 @机器人 + 文字才以 mixed 帧下发；手打 @ 无效，须点选真 @</td><td>引导运营群聊归档时 @机器人 + 订单号文字 + 截图</td></tr>
-    </tbody>
-  </table>
-  
-  <h3>9.2 千川开放 API 限制</h3>
-  <table>
-    <thead>
-      <tr><th>限制项</th><th>影响</th><th>应对</th></tr>
-    </thead>
-    <tbody>
-      <tr><td>API 无在线支付充值接口</td><td>无法完全自动充值</td><td>PRD 定位辅助式，运营在千川后台手动完成支付</td></tr>
-      <tr><td>需要 OAuth 授权每个代理商账户</td><td>新客户接入需要客户配合授权</td><td>接入流程标准化，授权指引文档化</td></tr>
-      <tr><td>API 调用可能限流</td><td>高频查询时可能被拒</td><td>V1 不对接千川，无此问题；后期接入时加本地缓存</td></tr>
-    </tbody>
-  </table>
-  
-  <h3>9.3 非功能性风险</h3>
-  <div class="alert-box alert-warn">
-    <strong>aibot-sdk 稳定性</strong>：虽然是官方推荐 SDK，但社区维护。如果企微大版本更新协议，SDK 可能短暂失效。<br>
-    <strong>应对</strong>：保持 SDK 更新，预留降级方案（SDK 失效时退回纯 HTTP 回调自建应用方案）。
-  </div>
-</div>
-
-<!-- Footer -->
 <div style="text-align:center; padding:20px 0; color:var(--gray-600); font-size:12px;">
-  <p>渠道充值自动化系统 PRD v0.3 · 内部群 AI 机器人方案 · 实现同步版（自然语言识别 + 卡片按钮全流程驱动 + 带订单号归档）</p>
-  <p>适用范围：内部企微群 · 不含外部客户交互 · 合规实现</p>
+  渠道充值自动化系统 PRD（最简版）· 内部企微群 · 当前实现同步
 </div>
 
-</div>
 </body>
 </html>

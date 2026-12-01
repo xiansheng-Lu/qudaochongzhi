@@ -1,10 +1,10 @@
 # 渠道充值自动化系统
 
-企业微信 AI 机器人，识别来源群中的充值需求 → 自动生成充值工单入表 → 渲染 Excel → 推送到目标运营群。
+企业微信 AI 机器人：识别来源群中的充值需求 → 生成 Excel 工单 → 推送到目标运营群。
 
-> 完整产品文档见 [docs/prd/channel-recharge-prd-v2.html](docs/prd/channel-recharge-prd-v2.html)，接口调研报告见 [docs/research/](docs/research/)。
+> 完整产品文档见 [docs/prd/channel-recharge-prd-v2.html](docs/prd/channel-recharge-prd-v2.html)。
 
-## 核心链路（已实现）
+## 核心链路
 
 ```
 来源群（业务/销售）            bot 后端                 目标群（运营）
@@ -20,29 +20,30 @@
 - **来源群**：充值 BOT 在此接收需求。群里必须**真 @机器人**才会推送消息给 bot（企微硬限制）。
 - **目标群**：充值 BOT 在此推送 Excel 工单。bot 必须已加入该群才能推文件（企微硬限制，已实测验证可行）。
 
-## 识别入口（已实现）
+## 识别入口
 
 | 入口 | 触发方式 | 识别引擎 |
 |---|---|---|
 | 群聊自然语言 | 来源群里点选真 @机器人 发文字 | 关键词词典 + 正则抽取（平台/账户/金额/客户） |
 | 群聊图文 | 来源群 @机器人 + 图片 + 文字（纯图不推送） | 腾讯云 OCR + 同上正则 |
 | 单聊截图 | 直接和 bot 单聊发截图 | 腾讯云 OCR + 同上正则 |
-| `#充值` 快进 | `#充值 平台=千川 客户=XX 账户=123 金额=5000` | 参数解析，优先级最高 |
 
-识别命中（`matched=True`）后：
+识别命中（有金额 + 平台或账户）后：
 1. 调用 `database.create_order()` 生成工单，单号 `RC-YYYYMMDD-NNN`
 2. 调 `excel_exporter.render_workorder_xlsx()` 内存渲染 xlsx（**不落盘**）
 3. `client.upload_media()` 上传到企微媒体服务器，换 `media_id`
 4. `client.send_media_message(target_chatid, "file", media_id)` 推送到目标群
 5. 回复发起人回执（markdown 文本）
 
+未命中充值语义则静默，不在群里随意插话。
+
 ## 充值工单字段（Excel 7 列）
 
 | 列 | 来源 | 说明 |
 |---|---|---|
 | 订单号 | 系统生成 | `RC-YYYYMMDD-NNN`，当天自增 |
-| 客户名称 | 识别抽取 | 无标签时可能抽偏，原文存 `source_text` 备查 |
-| 充值平台 | 识别抽取 | `dy_qianchuan`（抖音千川）/ `xhs_ads`（小红书聚光）/ 空 |
+| 客户 | 识别抽取 | 无标签时可能抽偏，原文存 `source_text` 备查 |
+| 平台 | 识别抽取 | `dy_qianchuan`（抖音千川）/ `xhs_ads`（小红书聚光）/ 空 |
 | 账户ID | 识别抽取 | 6-12 位纯数字串 |
 | 充值金额 | 识别抽取 | 元单位，支持 `3千` / `2万` / `5k` 等写法归一化 |
 | 发起人 | 消息帧 | 企微 userid |
@@ -55,24 +56,17 @@ qudaochongzhi/
 │
 ├── main.py                # 入口：启动长连接、消息路由、_dispatch_workorder 工单推送主链路
 ├── config.py              # 凭证与系统参数（企微 + 腾讯云 OCR + 目标群 chatid）
-├── database.py            # SQLite 表结构 + CRUD + 订单号生成
+├── database.py            # SQLite 工单表 + 单号生成 + 入表 / 查单
 ├── recharge_detector.py   # 充值意图识别（关键词词典 + 正则抽取 + 金额单位归一化）
 ├── excel_exporter.py      # 充值工单 Excel 渲染（openpyxl，内存生成 bytes）
-├── cards.py               # 企微模板卡片构造（订单详情 markdown + 完成通知卡）
 ├── ocr_tencent.py         # 腾讯云通用文字识别封装（图片 → 文本）
 │
 ├── requirements.txt       # Python 依赖清单
 ├── .gitignore             # 运行时产物忽略规则
 │
 ├── docs/
-│   ├── prd/               # 产品需求文档（channel-recharge-prd-v2.html 最新）
-│   └── research/          # 企微接口能力、自建应用权限调研报告
+│   └── prd/               # 产品需求文档（channel-recharge-prd-v2.html）
 │
-├── scripts/
-│   ├── mock_flow.py       # Mock 全流程验证脚本
-│   └── diag_ws.py         # WebSocket 抓包/诊断工具
-│
-├── evidence/              # 运行时：V1 遗留的凭证归档目录
 ├── recharge_orders.db     # 运行时：SQLite 工单表
 └── bot_run.log            # 运行时：运行日志
 ```
@@ -95,7 +89,6 @@ pip install -r requirements.txt
 | `TENCENT_OCR_SECRET_ID` / `TENCENT_OCR_SECRET_KEY` | 腾讯云 OCR 凭证（通用文字识别，ap-shanghai） |
 | `WORKORDER_DISPATCH_CHATID` | **目标运营群 chatid**（bot 必须已加入该群） |
 | `DB_PATH` | SQLite 路径，默认 `recharge_orders.db` |
-| `EVIDENCE_DIR` | V1 遗留，默认 `evidence/` |
 
 ### 3. 启动机器人
 
@@ -143,11 +136,10 @@ Get-Content bot_run.log -Tail 30 -Encoding UTF8
 |---|---|
 | 群聊消息必须真 @ | 手打 @ 不触发推送，必须点选机器人成员 |
 | 群聊图片必须带文字 | 纯图片帧不下发，必须 @机器人 + 文字才以 mixed 帧推送 |
-| 千川不对接真实 API | 充值由人工在第三方平台操作，系统只负责识别需求并出工单 |
-| 客户名识别依赖标签 | 无"客户"/"给"等标签时可能抽偏（如"充2万"把"2万"当客户名） |
+| 不对接充值平台 API | 充值由运营在第三方平台人工操作，系统只负责识别需求并出工单 |
+| 客户名识别依赖上下文 | 无"客户 / 给"等标签时可能抽偏，原文已存档备查 |
+| 无状态流转与归档 | 当前最简版不做订单状态跟踪、凭证归档、超时提醒，后续按需补充 |
 
-## V1 → V2 变更摘要
+## 版本说明
 
-V1 走"识别 → 预登记确认卡 → 核对卡 → 充值中卡 → 上传回执归档"的全流程卡片状态机，依赖千川 API mock。
-
-V2 收敛为"识别 → 入表 → Excel → 推送"的极简链路，千川 API 不再引入（充值由运营在第三方平台完成）。V1 遗留文档与代码已清理。完整变更记录见 git log。
+本仓库当前为**最简版**：链路收敛为「识别 → 入表 → Excel → 推送」，充值由运营在第三方平台人工完成。此前版本中的卡片状态机、凭证归档、千川 API mock 等已移除，后续规划见 PRD 第 8 节。
