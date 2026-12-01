@@ -5,7 +5,6 @@ __pycache__/
 recharge_orders.db
 bot_run.log
 evidence/
-mock_run/
 
 # IDE
 .idea/
