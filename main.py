@@ -111,12 +111,99 @@ async def handle_text_message(frame: dict[str, Any], override_info: dict[str, An
         if not text:
             return
 
+        is_mapped = _is_user_mapped(userid)
         intent = recharge_detector.detect(text)
         if intent.matched:
             await _dispatch_workorder(client, frame, userid, chatid, chattype, text, intent)
-        # 未命中充值语义则静默，避免在群里随意插话
+        elif not is_mapped:
+            # 未收录用户的非充值消息：当作姓名自助登记
+            # 企微 AI 机器人消息帧只带 userid 不带姓名，故首次使用需用户自报姓名，机器人自动录入
+            await _try_register_name(client, frame, userid, text)
+        # 已收录用户的非充值消息则静默，避免在群里随意插话
     except Exception:
         _log_exception("handle_text_message")
+
+
+# ========== 发起人姓名自助登记 ==========
+
+def _is_user_mapped(userid: str) -> bool:
+    """userid 是否已收录到 user_map（即有真实姓名映射，而非原样返回 userid）"""
+    if not userid:
+        return False
+    name = database.get_user_name(userid)
+    return bool(name) and name != userid
+
+
+async def _try_register_name(client: WSClient, frame: dict[str, Any], userid: str, text: str) -> None:
+    """未收录用户回复非充值内容时，将其当作姓名自助登记。
+
+    企微 AI 机器人消息帧只带 userid 不带姓名，首次使用需用户自报姓名；
+    机器人收到未收录用户的非充值消息即自动录入映射，无需管理员手动操作。
+    """
+    candidate = text.strip()
+    if 1 <= len(candidate) <= 20:
+        database.set_user_name(userid, candidate)
+        logger.info("用户自助登记姓名 userid=%s name=%s", userid, candidate)
+        await _reply_text(
+            client, frame,
+            f"已登记你的姓名：**{candidate}**\n下次发起充值时，工单发起人将显示你的姓名。",
+        )
+    else:
+        await _reply_text(
+            client, frame,
+            "首次使用请回复你的姓名（1-20字）用于登记，例如：陆文龙",
+        )
+
+
+# ========== 工单回执渲染 ==========
+
+def _render_workorder_receipt(
+    order: dict[str, Any], dispatched: bool = True, requester_mapped: bool = True
+) -> str:
+    """
+    渲染 GitHub 风格工单回执 markdown。
+
+    仅使用企微 AI 机器人真机验证支持的语法：标题 / 表格 / 引用块 / 加粗。
+    注意：<font color> 标签不被支持（会原样显示为文本），故不使用颜色。
+    平台展示名复用 excel_exporter.PLATFORM_LABEL，与 Excel 工单保持一致。
+
+    :param order: database.create_order / get_order 返回的订单字典
+    :param dispatched: 是否已推送到运营群，影响底部提示语
+    """
+    platform_label = excel_exporter.PLATFORM_LABEL.get(
+        order.get("platform", ""), order.get("platform", "")
+    )
+    amount = order.get("recharge_amount", 0) or 0
+
+    rows = [
+        ("客户", order.get("customer_name", "")),
+        ("平台", platform_label),
+        ("账户", str(order.get("account_id", "") or "")),
+        ("金额", f"¥{amount:,.2f}"),
+        ("发起人", database.get_user_name(order.get("requester", ""))),
+        ("创建时间", order.get("created_at", "")),
+    ]
+    table_lines = ["| 项目 | 内容 |", "| --- | --- |"]
+    for label, value in rows:
+        table_lines.append(f"| {label} | {value} |")
+    table = "\n".join(table_lines)
+
+    if dispatched:
+        tip = "> 已推送到运营群，充值运营将根据工单前往第三方平台充值。"
+    else:
+        tip = "> 工单已生成，但未推送到运营群（目标群未配置），请联系管理员在 config.py 填入 WORKORDER_DISPATCH_CHATID。"
+    remark = order.get("remark", "")
+    if remark:
+        tip += f"\n> 注：{remark}"
+    if not requester_mapped:
+        tip += "\n> 首次使用请回复你的姓名（例如：陆文龙），下次工单发起人将显示你的姓名。"
+
+    # 紧凑型：表格后紧跟引用块，无分割线无多余空行，降低消息高度
+    return (
+        f"## 充值工单 {order['order_id']}\n\n"
+        f"{table}\n"
+        f"{tip}"
+    )
 
 
 # ========== 充值工单推送（识别 → 入表 → 生成 Excel → 推送运营群） ==========
@@ -134,6 +221,7 @@ async def _dispatch_workorder(
     识别到充值需求后：生成工单入表 → 渲染单笔 Excel → 推送到运营群。
     充值运营根据工单前往第三方平台充值，机器人不参与下游充值与归档流程。
     """
+    requester_mapped = _is_user_mapped(userid)
     # 缺失字段仅写入备注，不阻塞推送——运营拿到工单后可人工补全
     missing: list[str] = []
     if not intent.platform:
@@ -170,12 +258,7 @@ async def _dispatch_workorder(
     # 未启用推送或未配置目标群：工单已入表，但只回复发起人、不推送
     target = config.WORKORDER_DISPATCH_CHATID
     if not config.WORKORDER_DISPATCH_ENABLED or not target:
-        await _reply_text(
-            client, frame,
-            f"充值工单已生成：{order_id}\n"
-            f"客户：{order['customer_name']}  金额：¥{order['recharge_amount']:,.2f}\n"
-            f"（未配置目标群 chatid，工单未推送，请联系管理员在 config.py 填入 WORKORDER_DISPATCH_CHATID）",
-        )
+        await _reply_text(client, frame, _render_workorder_receipt(order, dispatched=False, requester_mapped=requester_mapped))
         logger.info("工单已生成但未推送（目标群未配置）order_id=%s", order_id)
         return
 
@@ -196,13 +279,8 @@ async def _dispatch_workorder(
         )
         return
 
-    # 推送成功 → 回复发起人回执
-    await _reply_text(
-        client, frame,
-        f"充值工单已生成并推送到运营群：{order_id}\n"
-        f"客户：{order['customer_name']}  金额：¥{order['recharge_amount']:,.2f}\n"
-        f"充值运营将根据工单前往第三方平台充值。",
-    )
+    # 推送成功 → 回复发起人 GitHub 风格工单回执
+    await _reply_text(client, frame, _render_workorder_receipt(order, requester_mapped=requester_mapped))
     logger.info("工单已生成并推送 order_id=%s target=%s missing=%s", order_id, target, missing)
 
 

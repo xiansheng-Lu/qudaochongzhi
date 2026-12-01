@@ -17,7 +17,9 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-# 平台内部编码 → 显示名（与 cards.py 保持一致，避免循环依赖此处独立一份）
+import database
+
+# 平台内部编码 → 显示名
 PLATFORM_LABEL = {
     "dy_qianchuan": "抖音千川",
     "xhs_ads": "小红书聚光",
@@ -31,7 +33,7 @@ _COLUMNS: list[tuple[str, Callable[[dict[str, Any]], Any], int, str | None]] = [
     ("平台", lambda o: PLATFORM_LABEL.get(o.get("platform", ""), o.get("platform", "")), 14, None),
     ("账户ID", lambda o: str(o.get("account_id", "")), 18, None),
     ("充值金额", lambda o: o.get("recharge_amount", 0) or 0, 14, "¥#,##0.00"),
-    ("发起人", lambda o: o.get("requester", ""), 30, None),
+    ("发起人", lambda o: database.get_user_name(o.get("requester", "")), 30, None),
     ("创建时间", lambda o: o.get("created_at", ""), 20, None),
 ]
 
