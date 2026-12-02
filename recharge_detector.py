@@ -344,10 +344,14 @@ def _extract_customer(
         if amount >= 10_000:
             w_val = amount / 10_000
             remain = remain.replace(f"{w_val:g}w", " ").replace(f"{w_val:g}W", " ")
+        # 去掉口语金额写法（"2千5" / "3千" / "5万"），避免被当成客户名
+        remain = re.sub(r"\d+(?:\.\d+)?\s*[kKwW仟千万](?:\s*\d)?", " ", remain)
 
-    # 去掉标签词
-    for label in ("账户", "账号", "account", "给", "给客户", "客户", "补", "预算", "额度"):
+    # 去掉标签词。注意「客户」只在作为前缀标签时剥离：
+    # 「给客户张三」→「张三」，但「给测试客户」中的「客户」属于名称的一部分，要保留。
+    for label in ("账户", "账号", "account", "给", "补", "预算", "额度"):
         remain = remain.replace(label, " ")
+    remain = re.sub(r"(?<![\u4e00-\u9fa5A-Za-z0-9])客户", " ", remain)
 
     # 去掉标点
     remain = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9\s]", " ", remain)
