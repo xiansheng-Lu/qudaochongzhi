@@ -47,17 +47,33 @@ PLATFORM_ALIASES: dict[str, str] = {
 # ========== 正则 ==========
 
 # 金额: 支持 "5000"、"¥5,000"、"47,500.00"、"5k"/"5K"/"5w"/"5W"、"5仟"/"5万"
+# 以及口语缩写 "2千5"(=2500)、"2万5"(=25000)
 # 提取后统一转为 float 元
+_PATTERN_CURRENCY = re.compile(r"[¥￥$]\s*(\d{1,3}(?:[,，]\d{3})+(?:\.\d+)?)")
+_PATTERN_THOUSANDS = re.compile(
+    r"(?<![\d,，.])(\d{1,3}(?:[,，]\d{3})+(?:\.\d+)?)"
+)
+# 口语缩写：数字 + 千/万 + 一个尾数，如 "2千5" "3万5"
+_PATTERN_UNIT_TAIL = re.compile(
+    r"(\d+(?:\.\d+)?)\s*([kKwW仟千万])\s*(\d)(?![\dA-Za-z])",
+    re.IGNORECASE,
+)
+# 阿拉伯数字 + k/w/K/W/仟/千/万（千/万缩写）
+# 用 (?![\dA-Za-z]) 而非 \b：避免"3千元""3千块"中"千"后跟中文时 \b 不成立
+_PATTERN_UNIT = re.compile(
+    r"(\d+(?:\.\d+)?)\s*([kKwW仟千万])(?![\dA-Za-z])",
+    re.IGNORECASE,
+)
+# 纯数字金额：至少 3 位整数（>=100），排除 "01"/"02" 这类序号
+_PATTERN_PLAIN = re.compile(
+    r"(?<![\d,，.])(\d{3,}(?:\.\d+)?)(?![\d,，.kKwW仟千万])"
+)
 _AMOUNT_PATTERNS: list[re.Pattern] = [
-    # 带 ¥￥$ 前缀的千分位数字
-    re.compile(r"[¥￥$]\s*(\d{1,3}(?:[,，]\d{3})+(?:\.\d+)?)"),
-    # 不带前缀的千分位数字（47,500 / 47,500.00）—— 至少含一个逗号分隔，排除纯序号
-    re.compile(r"(?<![\d,，.])(\d{1,3}(?:[,，]\d{3})+(?:\.\d+)?)"),
-    # 阿拉伯数字 + k/w/K/W/仟/千/万（千/万缩写）
-    # 用 (?![\dA-Za-z]) 而非 \b：避免"3千元""3千块"中"千"后跟中文时 \b 不成立
-    re.compile(r"(\d+(?:\.\d+)?)\s*([kKwW仟千万])(?![\dA-Za-z])", re.IGNORECASE),
-    # 纯数字金额：至少 3 位整数（>=100），排除 "01"/"02" 这类序号
-    re.compile(r"(?<![\d,，.])(\d{3,}(?:\.\d+)?)(?![\d,，.kKwW仟千万])"),
+    _PATTERN_CURRENCY,
+    _PATTERN_THOUSANDS,
+    _PATTERN_UNIT_TAIL,
+    _PATTERN_UNIT,
+    _PATTERN_PLAIN,
 ]
 
 # 金额前面常跟的量词（帮助排除非金额数字，比如时间/ID/版本号）
@@ -101,6 +117,25 @@ class RechargeIntent:
 
 # ========== 主识别函数 ==========
 
+def has_charge_hint(text: str) -> bool:
+    """只做关键词快筛：判断一条消息是否看起来像充值需求。
+
+    供姓名自助登记等场景复用，避免把「充2千」这类消息当成姓名录入。
+    """
+    if not text or not text.strip():
+        return False
+    for excl in EXCLUDE_KEYWORDS:
+        if excl in text:
+            return False
+    for kw in CHARGE_KEYWORDS:
+        if kw == "充":
+            if _CHARGE_SUFFIX.search(text):
+                return True
+        elif kw in text:
+            return True
+    return False
+
+
 def detect(text: str) -> RechargeIntent:
     """
     从一条群聊消息中识别充值需求。
@@ -113,23 +148,8 @@ def detect(text: str) -> RechargeIntent:
     if not text or not text.strip():
         return RechargeIntent(matched=False)
 
-    # Step 0: 排除词优先（明确非充值场景）
-    for excl in EXCLUDE_KEYWORDS:
-        if excl in text:
-            return RechargeIntent(matched=False)
-
-    # Step 1: 关键词快速过滤
-    hit_keyword = False
-    for kw in CHARGE_KEYWORDS:
-        if kw == "充":
-            # "充" 单独字太宽，加宽松后缀约束: "充" 后跟 数字/¥￥/k/w/仟/万/空格+数字
-            if _CHARGE_SUFFIX.search(text):
-                hit_keyword = True
-                break
-        elif kw in text:
-            hit_keyword = True
-            break
-    if not hit_keyword:
+    # Step 0 + 1: 排除词优先 + 关键词快速过滤
+    if not has_charge_hint(text):
         return RechargeIntent(matched=False)
 
     # Step 2: 抽取平台
@@ -196,9 +216,9 @@ def _extract_amount(text: str, account_id: Optional[str] = None) -> Optional[flo
             # 排除与账户号位置重叠的数字（账户号不是金额）
             if _overlaps_account(pos, m.end() - m.start()):
                 continue
-            # 纯数字候选（索引 3）额外防护：不在账户标签附近的 1000-100万 区间才纳入
+            # 纯数字候选额外防护：不在账户标签附近的 1000-100万 区间才纳入
             # （k/w 缩写、千分位、带 ¥ 的都直接纳入）
-            if pat is _AMOUNT_PATTERNS[3] and 1000 <= val < 1_000_000 and not _is_near_account_label(text, pos):
+            if pat is _PATTERN_PLAIN and 1000 <= val < 1_000_000 and not _is_near_account_label(text, pos):
                 candidates.append((val, pos))
             elif val > 0:
                 candidates.append((val, pos))
@@ -224,6 +244,22 @@ def _normalise_amount(match: re.Match) -> Optional[float]:
         try:
             return float(re.sub(r"[¥￥$,，\s]", "", groups[0]))
         except ValueError:
+            return None
+    # 口语缩写: groups[0] 数字 + groups[1] 单位 + groups[2] 尾数
+    # "2千5" -> 2000 + 5*100 = 2500；"2万5" -> 20000 + 5*1000 = 25000
+    if len(groups) == 3 and groups[1] is not None and groups[2] is not None:
+        try:
+            num = float(groups[0])
+            unit = groups[1].lower()
+            tail = float(groups[2])
+            if unit in ("k", "仟", "千"):
+                base = 1_000
+            elif unit in ("w", "万"):
+                base = 10_000
+            else:
+                return None
+            return num * base + tail * base / 10
+        except (ValueError, TypeError):
             return None
     # k/w 缩写: groups[0] 数字 + groups[1] 单位
     if len(groups) == 2 and groups[1] is not None:

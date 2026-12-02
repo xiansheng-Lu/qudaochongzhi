@@ -147,6 +147,17 @@ async def _try_register_name(client: WSClient, frame: dict[str, Any], userid: st
     机器人收到未收录用户的非充值消息即自动录入映射，无需管理员手动操作。
     """
     candidate = text.strip()
+
+    # 充值需求不能被当成姓名登记。即使本次识别未命中，也只提示补姓名，
+    # 绝不把整句话录进 user_map。
+    if recharge_detector.has_charge_hint(candidate) or re.search(r"\d{3,}", candidate):
+        await _reply_text(
+            client, frame,
+            "首次使用请回复你的姓名（1-20字）用于登记，例如：陆文龙。\n"
+            "充值需求请用文字写清平台、账户和金额后重新 @机器人 发送。",
+        )
+        return
+
     if 1 <= len(candidate) <= 20:
         database.set_user_name(userid, candidate)
         logger.info("用户自助登记姓名 userid=%s name=%s", userid, candidate)
