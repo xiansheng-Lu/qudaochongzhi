@@ -62,7 +62,9 @@ qudaochongzhi/
 ├── ocr_tencent.py         # 腾讯云通用文字识别封装（图片 → 文本）
 │
 ├── requirements.txt       # Python 依赖清单
-├── .gitignore             # 运行时产物忽略规则
+├── .env.example           # 配置模板（可提交）
+├── .env                   # 本地凭证（不提交）
+├── .gitignore             # 运行时产物与 .env 忽略规则
 │
 ├── docs/
 │   └── prd/               # 产品需求文档（channel-recharge-prd-v2.html）
@@ -79,16 +81,26 @@ qudaochongzhi/
 pip install -r requirements.txt
 ```
 
-### 2. 检查配置
+### 2. 配置凭证
 
-编辑 `config.py`，确认：
+所有凭证放在项目根目录的 `.env` 文件中，该文件已加入 `.gitignore`，不会进入版本控制。仓库里只保留占位模板 `.env.example`：
+
+```powershell
+Copy-Item .env.example .env
+```
+
+然后编辑 `.env`，填入真实值：
 
 | 配置项 | 说明 |
 |---|---|
 | `BOT_ID` / `BOT_SECRET` | 企微 AI 智能机器人凭证（API 模式 + 长连接） |
 | `TENCENT_OCR_SECRET_ID` / `TENCENT_OCR_SECRET_KEY` | 腾讯云 OCR 凭证（通用文字识别，ap-shanghai） |
+| `TENCENT_OCR_ENABLED` | 是否启用 OCR，关闭时设为 `false` |
 | `WORKORDER_DISPATCH_CHATID` | **目标运营群 chatid**（bot 必须已加入该群） |
+| `WORKORDER_DISPATCH_ENABLED` | 是否推送工单到运营群 |
 | `DB_PATH` | SQLite 路径，默认 `recharge_orders.db` |
+
+启动时会校验必需项；缺失会在日志中提示具体配置项名称。`config.py` 只负责从环境变量读取，不含任何明文密钥。
 
 ### 3. 启动机器人
 

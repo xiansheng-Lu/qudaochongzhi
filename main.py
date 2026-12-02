@@ -474,6 +474,12 @@ async def main() -> None:
     logger.info("渠道充值自动化系统 — 企微 AI 机器人")
     logger.info("=" * 50)
 
+    try:
+        config.validate_credentials()
+    except RuntimeError as e:
+        logger.error("配置检查失败: %s", e)
+        return
+
     database.init_db()
     logger.info("数据库就绪: %s", config.DB_PATH)
     logger.info("在企微群里 @机器人 发送充值需求即可生成工单")

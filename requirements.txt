@@ -1,3 +1,4 @@
 wecom-aibot-sdk>=1.0.8
 tencentcloud-sdk-python-ocr>=3.1.213
 openpyxl>=3.1.2
+python-dotenv>=1.0.0
