@@ -14,3 +14,6 @@ evidence/
 # IDE
 .idea/
 .vscode/
+
+# WorkBuddy 本地工作数据
+.workbuddy/

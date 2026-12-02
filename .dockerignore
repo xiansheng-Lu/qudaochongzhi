@@ -1,0 +1,15 @@
+.git
+.gitignore
+.workbuddy
+.env
+.env.*
+__pycache__/
+*.py[cod]
+*.db
+*.log
+evidence/
+.idea/
+.vscode/
+Dockerfile
+docker-compose.yml
+.dockerignore

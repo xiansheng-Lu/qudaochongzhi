@@ -55,7 +55,7 @@
 qudaochongzhi/
 │
 ├── main.py                # 入口：启动长连接、消息路由、_dispatch_workorder 工单推送主链路
-├── config.py              # 凭证与系统参数（企微 + 腾讯云 OCR + 目标群 chatid）
+├── config.py              # 从 .env 读取凭证与系统参数（不含明文密钥）
 ├── database.py            # SQLite 工单表 + 单号生成 + 入表 / 查单
 ├── recharge_detector.py   # 充值意图识别（关键词词典 + 正则抽取 + 金额单位归一化）
 ├── excel_exporter.py      # 充值工单 Excel 渲染（openpyxl，内存生成 bytes）
@@ -65,6 +65,9 @@ qudaochongzhi/
 ├── .env.example           # 配置模板（可提交）
 ├── .env                   # 本地凭证（不提交）
 ├── .gitignore             # 运行时产物与 .env 忽略规则
+├── Dockerfile             # 容器镜像（python:3.13-slim + 时区）
+├── docker-compose.yml     # 容器编排（重启策略 + 数据卷 + 日志）
+├── .dockerignore          # 构建上下文排除规则（.env 不进镜像）
 │
 ├── docs/
 │   └── prd/               # 产品需求文档（channel-recharge-prd-v2.html）
@@ -141,6 +144,25 @@ Remove-Item recharge_orders.db -ErrorAction SilentlyContinue
 # 查看最近日志
 Get-Content bot_run.log -Tail 30 -Encoding UTF8
 ```
+
+## 容器部署（WSL Docker）
+
+推荐把仓库放在 WSL 的 ext4 文件系统中（如 `~/projects/qudaochongzhi`），不要放 `/mnt/c`。`.env` 不会被带进镜像，由 compose 的 `env_file` 在运行时注入。
+
+```bash
+docker compose up -d --build
+docker compose logs -f          # 机器人日志走 stdout
+docker compose ps
+docker compose down             # 数据表在 bot-data 卷中，不会丢失
+```
+
+关键配置：
+- `TZ=Asia/Shanghai`：保证订单号日期与 `created_at` 是北京时间。
+- `DB_PATH=/app/data/recharge_orders.db`：SQLite 落在 `bot-data` 卷中持久化。
+- `LOG_TO_FILE=false`：容器内不写 `bot_run.log`，统一交给 `docker logs`。
+- `restart: unless-stopped`：进程退出后自动拉起；SDK 自身还有无限重连。
+
+注意：`.env` 是 git 忽略文件，clone 后需要单独复制一份到新机器。若希望开机自动运行，还需让 Docker 守护进程随系统启动。
 
 ## 已知限制
 

@@ -1,0 +1,23 @@
+services:
+  recharge-bot:
+    build: .
+    image: recharge-bot:local
+    container_name: recharge-bot
+    restart: unless-stopped
+    init: true
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Shanghai
+      DB_PATH: /app/data/recharge_orders.db
+      LOG_TO_FILE: "false"
+    volumes:
+      - bot-data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  bot-data:

@@ -12,6 +12,7 @@
 import asyncio
 import json
 import logging
+import os
 import re
 import sys
 import traceback
@@ -28,17 +29,22 @@ import excel_exporter
 from wecom_aibot_sdk import WSClient, WSAuthFailureError, WSReconnectExhaustedError
 
 
-# ========== 日志配置（同时输出到控制台和文件，UTF-8 保证 Windows 中文正常） ==========
+# ========== 日志配置 ==========
+# 默认同时写文件与 stdout（UTF-8 保证 Windows 中文正常）。
+# 容器里设 LOG_TO_FILE=false 即可只写 stdout，交给 docker logs 收集。
+_LOG_TO_FILE = os.getenv("LOG_TO_FILE", "true").strip().lower() not in {
+    "0", "false", "no", "off",
+}
+_LOG_FILE = Path(os.getenv("LOG_FILE", str(Path(__file__).parent / "bot_run.log")))
+_log_handlers: list[logging.Handler] = [logging.StreamHandler(sys.stdout)]
+if _LOG_TO_FILE:
+    # 追加模式：保留历史日志，进程崩溃/重启后的现场可追溯
+    _log_handlers.insert(0, logging.FileHandler(_LOG_FILE, mode="a", encoding="utf-8"))
 
-LOG_FILE = Path(__file__).parent / "bot_run.log"
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        # 追加模式：保留历史日志，进程崩溃/重启后的现场可追溯
-        logging.FileHandler(LOG_FILE, mode="a", encoding="utf-8"),
-        logging.StreamHandler(sys.stdout),
-    ],
+    handlers=_log_handlers,
 )
 logger = logging.getLogger("recharge_bot")
 
