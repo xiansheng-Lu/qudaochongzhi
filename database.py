@@ -70,6 +70,7 @@ def init_db() -> None:
                 requester       TEXT,
                 parse_status    TEXT NOT NULL DEFAULT '待核对',
                 payment_group   TEXT,
+                smartsheet_record_id TEXT,
                 created_at      TEXT NOT NULL,
                 updated_at      TEXT NOT NULL
             );
@@ -78,6 +79,8 @@ def init_db() -> None:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(recharge_ledger)")}
         if "payment_group" not in columns:
             conn.execute("ALTER TABLE recharge_ledger ADD COLUMN payment_group TEXT")
+        if "smartsheet_record_id" not in columns:
+            conn.execute("ALTER TABLE recharge_ledger ADD COLUMN smartsheet_record_id TEXT")
         # WAL：崩溃恢复更稳；读不阻塞写，预览/排查工具并发读不影响登记。
         conn.execute("PRAGMA journal_mode=WAL")
 
@@ -141,7 +144,7 @@ _LEDGER_COLUMNS: list[str] = [
     "received_at", "payer", "paying_entity", "refund_amount",
     "channel_collection_account", "collection_account_no", "bank_name",
     "remark", "source_text", "requester", "parse_status", "payment_group",
-    "created_at", "updated_at",
+    "smartsheet_record_id", "created_at", "updated_at",
 ]
 
 

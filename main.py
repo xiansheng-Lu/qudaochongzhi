@@ -24,6 +24,7 @@ import ocr_tencent
 import recharge_detector
 import recharge_request
 import receipt_verify
+import smartsheet_sync
 
 from wecom_aibot_sdk import WSClient, WSAuthFailureError, WSReconnectExhaustedError
 
@@ -86,6 +87,7 @@ def _acquire_single_instance_lock() -> bool:
 
 
 _excel_dirty = False
+_smartsheet_dirty = False
 
 
 def _sync_ledger_xlsx() -> bool:
@@ -99,6 +101,34 @@ def _sync_ledger_xlsx() -> bool:
         _excel_dirty = True
         _log_exception("excel_sync")
         return False
+
+
+def _sync_smartsheet_pending() -> tuple[bool, int]:
+    """把尚未同步到在线智能表格的台账行补写进去。失败置脏标记由看门狗重试。"""
+    global _smartsheet_dirty
+    if not smartsheet_sync.is_enabled():
+        _smartsheet_dirty = False
+        return True, 0
+    synced = 0
+    pending = [
+        entry for entry in database.list_ledger_entries()
+        if not entry.get("smartsheet_record_id")
+    ]
+    try:
+        for entry in pending:
+            record_id = smartsheet_sync.push_entry(entry)
+            # 推送成功但未返回 record_id 时写占位符，避免重复补写；后续更新需真实 record_id
+            database.update_ledger_entry(
+                entry["entry_id"], {"smartsheet_record_id": record_id or "-"}
+            )
+            synced += 1
+            logger.info("在线台账已同步条目 %s record_id=%s", entry["entry_id"], record_id)
+    except Exception:
+        _smartsheet_dirty = True
+        _log_exception("smartsheet_sync")
+        return False, synced
+    _smartsheet_dirty = False
+    return True, synced
 
 
 def _extract_text(frame: dict[str, Any]) -> dict[str, Any]:
@@ -198,6 +228,7 @@ def _format_ledger_reply(
     saved: list[dict[str, Any]],
     warnings: list[str],
     excel_note: str,
+    smartsheet_note: str = "",
 ) -> str:
     """登记成功后的群回复：条目、客户、平台、各账户金额与政策、到款状态。"""
     first = saved[0]
@@ -258,6 +289,8 @@ def _format_ledger_reply(
         lines.append("提醒：" + "；".join(warnings))
     if excel_note:
         lines.append(excel_note.lstrip("；"))
+    if smartsheet_note:
+        lines.append(smartsheet_note)
     return "\n".join(lines)
 
 
@@ -346,6 +379,15 @@ async def _register_requests(
         logger.warning("Excel 同步失败，已标记每 30 秒自动重试")
         excel_note = "；Excel 台账同步失败，已标记每 30 秒自动重试"
 
+    smartsheet_note = ""
+    if saved and smartsheet_sync.is_enabled():
+        online_ok, online_count = await asyncio.to_thread(_sync_smartsheet_pending)
+        if online_ok:
+            logger.info("在线台账已同步 %d 条", online_count)
+        else:
+            logger.warning("在线台账同步失败，已标记每 30 秒自动重试")
+            smartsheet_note = "在线台账同步失败，已标记每 30 秒自动重试"
+
     saved_ids = "、".join(item["entry_id"] for item in saved)
     skipped_ids = "、".join(item["entry_id"] for item in skipped)
 
@@ -358,7 +400,7 @@ async def _register_requests(
         logger.info("重复需求已跳过 %d 条, 原条目=%s", len(skipped), skipped_ids)
         return
 
-    reply = _format_ledger_reply(saved, warnings, excel_note)
+    reply = _format_ledger_reply(saved, warnings, excel_note, smartsheet_note)
     if skipped:
         reply += (
             f"\n另 {len(skipped)} 条与 {_DEDUP_WINDOW_MINUTES} 分钟内已登记的需求重复，"
@@ -607,6 +649,8 @@ async def _watchdog_loop() -> None:
         await asyncio.sleep(_WATCHDOG_INTERVAL)
         if _excel_dirty:
             _sync_ledger_xlsx()
+        if _smartsheet_dirty:
+            await asyncio.to_thread(_sync_smartsheet_pending)
         idle = time.monotonic() - _last_sdk_activity
         if idle > _WATCHDOG_STALE:
             logger.error(
@@ -671,6 +715,7 @@ async def _run_bot_once() -> None:
 
 
 async def main() -> None:
+    global _smartsheet_dirty
     logger.info("=" * 50)
     logger.info("渠道充值台账机器人")
     logger.info("=" * 50)
@@ -689,6 +734,9 @@ async def main() -> None:
     if not _sync_ledger_xlsx():
         logger.warning("初始 Excel 台账同步失败，将在后台每 30 秒重试")
     logger.info("台账就绪 db=%s xlsx=%s", config.DB_PATH, config.LEDGER_XLSX_PATH)
+    if smartsheet_sync.is_enabled():
+        _smartsheet_dirty = True
+        logger.info("在线台账（智能表格）同步已启用，未同步行将在后台补齐")
     logger.info("在内部群 @机器人 发送充值需求即可登记台账")
 
     def _on_loop_exception(loop, context):

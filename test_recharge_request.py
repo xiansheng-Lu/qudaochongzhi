@@ -12,6 +12,7 @@ import config
 import database
 import image_fields
 import recharge_request
+import smartsheet_sync
 
 
 MESSAGE_ONE = """【充值】
@@ -468,6 +469,53 @@ gdt-k-33-83518817-91431017-215699096353-68
         )
         entry = recharge_request.to_ledger_entry(requests[0], payments, attach_payment=True)
         self.assertEqual(entry.paying_entity, "杨加丽")
+
+    def test_smartsheet_values_mapping_and_format(self) -> None:
+        entry = {
+            "entry_id": "LD-20261216-099",
+            "order_date": "2026-12-16",
+            "platform": "ADQ",
+            "channel_port": "云赢内循环",
+            "customer_name": "一盏灯",
+            "entity_name": "连云港江禾月商贸有限公司",
+            "account_id": "91932114",
+            "customer_policy": "1.085",
+            "order_amount_cash": "27373.27",
+            "recharge_amount_coin": 29700,
+            "outbound_payment_amount": None,
+            "service_fee_amount": "0",
+            "ticket_no": "渠道",
+            "internal_policy": "1.035",
+            "received_amount": None,
+            "received_at": "",
+            "payer": "相艳廷",
+            "paying_entity": "回款",
+            "remark": "整单打款",
+        }
+        values = smartsheet_sync.build_values(entry)
+        self.assertEqual(len(values), 23)
+        self.assertEqual(len(smartsheet_sync.FIELD_IDS), 23)
+        self.assertEqual(values["f04Gwj"], "2026-12-16")
+        self.assertEqual(values["ftQMc5"], "ADQ")
+        self.assertEqual(values["ftk5Tx"], "云赢内循环")
+        self.assertEqual(values["ffFwIh"], "一盏灯")
+        self.assertEqual(values["fn8TJd"], "连云港江禾月商贸有限公司")
+        self.assertEqual(values["fK6b0i"], "91932114")
+        self.assertEqual(values["fruvDv"], "1.085")
+        self.assertEqual(values["fjNtsC"], "27373.27")
+        self.assertEqual(values["f7D520"], "29700.00")
+        self.assertEqual(values["ftbUGP"], "")
+        self.assertEqual(values["fu7Vao"], "0.00")
+        self.assertEqual(values["fc9psF"], "渠道")
+        self.assertEqual(values["f8KE4Q"], "1.035")
+        self.assertEqual(values["fnlzba"], "")
+        self.assertEqual(values["fxnT9Y"], "")
+        self.assertEqual(values["f58lF6"], "")
+        self.assertEqual(values["fnEUg3"], "相艳廷")
+        self.assertEqual(values["fcY3by"], "回款")
+        self.assertEqual(values["fhzjJu"], "整单打款")
+        self.assertTrue(all(isinstance(v, str) for v in values.values()))
+        self.assertNotIn("entry_id", json.dumps(values, ensure_ascii=False))
 
 
 if __name__ == "__main__":

@@ -77,10 +77,14 @@ class HaAcceptanceTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self._orig_db = config.DB_PATH
         self._orig_xlsx = config.LEDGER_XLSX_PATH
+        self._orig_webhook = config.SMARTSHEET_WEBHOOK_URL
         self._orig_client = main._client
         self._orig_dirty = main._excel_dirty
+        self._orig_sheet_dirty = main._smartsheet_dirty
         config.DB_PATH = os.path.join(self._tmp.name, "acceptance.db")
         config.LEDGER_XLSX_PATH = os.path.join(self._tmp.name, "acceptance.xlsx")
+        # 验收测试只碰临时库，禁止把测试行推到真实在线台账
+        config.SMARTSHEET_WEBHOOK_URL = ""
         database.init_db()
         seed = Path(__file__).parent / "output" / "customer_seed.json"
         for record in json.loads(seed.read_text(encoding="utf-8")):
@@ -94,8 +98,10 @@ class HaAcceptanceTest(unittest.TestCase):
     def tearDown(self) -> None:
         config.DB_PATH = self._orig_db
         config.LEDGER_XLSX_PATH = self._orig_xlsx
+        config.SMARTSHEET_WEBHOOK_URL = self._orig_webhook
         main._client = self._orig_client
         main._excel_dirty = self._orig_dirty
+        main._smartsheet_dirty = self._orig_sheet_dirty
         self._tmp.cleanup()
 
     def _send(self, text: str) -> None:

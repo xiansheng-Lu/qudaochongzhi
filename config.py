@@ -38,6 +38,9 @@ TENCENT_OCR_REGION = _env("TENCENT_OCR_REGION", "ap-shanghai")
 DB_PATH = _env("DB_PATH", "recharge_ledger.db")
 LEDGER_XLSX_PATH = _env("LEDGER_XLSX_PATH", str(BASE_DIR / "recharge_ledger.xlsx"))
 
+# 企微智能表格（在线台账）工作表 Webhook；留空则不启用在线同步
+SMARTSHEET_WEBHOOK_URL = _env("SMARTSHEET_WEBHOOK_URL")
+
 
 def validate_credentials() -> None:
     """启动机器人前检查必需凭证，缺失时给出明确指引。"""
