@@ -316,31 +316,58 @@ gdt-k-33-83518817-91431017-215699096353-68
     def test_receipt_verify_against_ledger(self) -> None:
         import receipt_verify
 
+        entity = "连云港江禾月商贸有限公司"
         entries = [
-            {"account_id": "91932114", "recharge_amount_coin": "29700.00"},
-            {"account_id": "91431017", "recharge_amount_coin": "19800.00"},
-            {"account_id": "91431030", "recharge_amount_coin": "9900.00"},
-            {"account_id": "91071050", "recharge_amount_coin": "9900.00"},
-            {"account_id": "94208478", "recharge_amount_coin": "9900.00"},
+            {"entry_id": "LD-1", "entity_name": entity, "account_id": "91932114", "recharge_amount_coin": "29700.00"},
+            {"entry_id": "LD-2", "entity_name": entity, "account_id": "91431017", "recharge_amount_coin": "19800.00"},
+            {"entry_id": "LD-3", "entity_name": entity, "account_id": "91431030", "recharge_amount_coin": "9900.00"},
+            {"entry_id": "LD-4", "entity_name": entity, "account_id": "91071050", "recharge_amount_coin": "9900.00"},
+            {"entry_id": "LD-5", "entity_name": entity, "account_id": "94208478", "recharge_amount_coin": "9900.00"},
         ]
         records = [
-            {"account_id": "91071050", "amount": "9900.00", "direction": "支出"},
-            {"account_id": "94208478", "amount": "9900.00", "direction": "支出"},
-            {"account_id": "91431030", "amount": "9900.00", "direction": "支出"},
-            {"account_id": "91431017", "amount": "19800.00", "direction": "支出"},
-            {"account_id": "91932114", "amount": "29700.00", "direction": "支出"},
+            {"account_id": "91071050", "amount": "9900.00", "direction": "支出", "company": entity},
+            {"account_id": "94208478", "amount": "9900.00", "direction": "支出", "company": entity},
+            {"account_id": "91431030", "amount": "9900.00", "direction": "支出", "company": entity},
+            {"account_id": "91431017", "amount": "19800.00", "direction": "支出", "company": entity},
+            {"account_id": "91932114", "amount": "29700.00", "direction": "支出", "company": entity},
         ]
         ok, matched, issues = receipt_verify.verify_receipt_records(records, entries)
         self.assertTrue(ok)
         self.assertEqual(len(matched), 5)
         self.assertEqual(issues, [])
+        self.assertEqual([entry["entry_id"] for _record, entry in matched], ["LD-4", "LD-5", "LD-3", "LD-2", "LD-1"])
 
-        bad = [dict(record) for record in records]
-        bad[0]["amount"] = "906.00"
-        ok, matched, issues = receipt_verify.verify_receipt_records(bad, entries)
+        bad_amount = [dict(record) for record in records]
+        bad_amount[0]["amount"] = "906.00"
+        ok, matched, issues = receipt_verify.verify_receipt_records(bad_amount, entries)
         self.assertFalse(ok)
         self.assertEqual(len(matched), 4)
         self.assertTrue(any("无对应记录" in issue for issue in issues))
+
+        bad_entity = [dict(record) for record in records]
+        bad_entity[0]["company"] = "其他主体有限公司"
+        ok, matched, issues = receipt_verify.verify_receipt_records(bad_entity, entries)
+        self.assertFalse(ok)
+        self.assertEqual(len(matched), 4)
+        self.assertTrue(any("不一致" in issue and "其他主体有限公司" in issue for issue in issues))
+
+        no_entity_company = [dict(record) for record in records]
+        no_entity_company[0]["company"] = ""
+        ok, matched, issues = receipt_verify.verify_receipt_records(no_entity_company, entries)
+        self.assertFalse(ok)
+        self.assertTrue(any("未识别到客户主体" in issue for issue in issues))
+
+        entries_without_entity = [dict(entry) for entry in entries]
+        entries_without_entity[3]["entity_name"] = ""
+        ok, matched, issues = receipt_verify.verify_receipt_records([records[0]], [entries_without_entity[3]])
+        self.assertFalse(ok)
+        self.assertTrue(any("未登记主体名称，无法核对" in issue for issue in issues))
+
+        bad_direction = [dict(record) for record in records]
+        bad_direction[0]["direction"] = "收入"
+        ok, matched, issues = receipt_verify.verify_receipt_records(bad_direction, entries)
+        self.assertFalse(ok)
+        self.assertTrue(any("方向不是支出" in issue for issue in issues))
 
     def test_payment_time_without_space_normalized(self) -> None:
         fields = image_fields.parse_payment_text(

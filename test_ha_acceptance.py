@@ -246,7 +246,7 @@ class HaAcceptanceTest(unittest.TestCase):
         self._send(MSG_FULL)
         receipt = """资金账户记录
 2026-12-16 14:00:00
-福建云赢科技有限公司
+云南翡翠王朝网络科技有限公司
 86389816
 子账号
 gdt-k-33-123456-86389816-215699540678-94
@@ -254,27 +254,26 @@ gdt-k-33-123456-86389816-215699540678-94
 支出
 10,000.00"""
         self._send_with_images("小易", [receipt])
-        self.assertEqual(self.client.replies[-1], "核验无误")
+        self.assertEqual(self.client.replies[-1], "核验金额、账户无误")
         # 回执里的公司名不覆盖客户映射中已登记的主体
         mapping = excel_store.get_customer_account("86389816")
         self.assertEqual(mapping["entity_name"], "云南翡翠王朝网络科技有限公司")
         self.assertEqual(mapping["customer_name"], "翡翠王朝")
 
-    def test_i_receipt_learns_new_mapping_and_backfills_entity(self) -> None:
+    def test_i_receipt_without_ledger_entity_is_not_confirmed(self) -> None:
         msg = """渠道合作方：福建云赢
 投放平台：ADQ
 充值账号ID：77777777
 充值金额：5000
 对客政策：0%
 对内政策：0.5%
-备注：新账户自动累计验证"""
+备注：新账户未登记主体验证"""
         self._send(msg)
         reply = self.client.replies[-1]
         self.assertIn("已登记台账", reply)
         self.assertIn("77777777 未在客户映射中登记", reply)
         entry = excel_store.list_entries()[0]
         self.assertEqual(entry["entity_name"], "")
-        self.assertEqual(entry["customer_name"], "")
         receipt = """资金账户记录
 2026-12-16 15:00:00
 测试主体科技有限公司
@@ -285,18 +284,30 @@ gdt-k-33-123456-77777777-215699540678-94
 支出
 5,000.00"""
         self._send_with_images("小易", [receipt])
-        self.assertEqual(self.client.replies[-1], "核验无误")
-        mapping = excel_store.get_customer_account("77777777")
-        self.assertIsNotNone(mapping)
-        self.assertEqual(mapping["entity_name"], "测试主体科技有限公司")
-        self.assertEqual(mapping["source"], "回执")
-        # 台账原行缺失的主体被回填
-        entry = excel_store.list_entries()[0]
-        self.assertEqual(entry["entity_name"], "测试主体科技有限公司")
-        # 后续再登记同账户可直接带出主体
-        resolved = excel_store.resolve_account("77777777")
-        self.assertEqual(resolved["entity_name"], "测试主体科技有限公司")
-        self.assertEqual(resolved["source"], "回执")
+        reply = self.client.replies[-1]
+        self.assertIn("回执核验有差异", reply)
+        self.assertIn("未登记主体名称，无法核对客户主体", reply)
+        self.assertNotIn("核验金额、账户无误", reply)
+        # 主体无法核对时不自动累计映射，也不改写台账
+        self.assertIsNone(excel_store.get_customer_account("77777777"))
+        self.assertEqual(excel_store.list_entries()[0]["entity_name"], "")
+
+    def test_j_receipt_with_wrong_entity_is_not_confirmed(self) -> None:
+        self._send(MSG_FULL)
+        receipt = """资金账户记录
+2026-12-16 15:10:00
+福建云赢科技有限公司
+86389816
+子账号
+gdt-k-33-123456-86389816-215699540678-94
+服务商转账(转出)
+支出
+10,000.00"""
+        self._send_with_images("小易", [receipt])
+        reply = self.client.replies[-1]
+        self.assertIn("回执核验有差异", reply)
+        self.assertIn("客户主体「福建云赢科技有限公司」与台账主体「云南翡翠王朝网络科技有限公司」不一致", reply)
+        self.assertNotIn("核验金额、账户无误", reply)
 
 
 if __name__ == "__main__":

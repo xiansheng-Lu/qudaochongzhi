@@ -431,7 +431,7 @@ async def _handle_non_demand_images(
                         "、".join(entry.get("entry_id", "") for _record, entry in matched),
                     )
                     _learn_mapping_from_receipt(matched)
-                    replies.append("核验无误")
+                    replies.append("核验金额、账户无误")
                 else:
                     lines_out = [
                         f"**回执核验有差异**（匹配 {len(matched)}/{len(records)} 条）："
