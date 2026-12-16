@@ -431,7 +431,14 @@ async def _handle_non_demand_images(
                         "、".join(entry.get("entry_id", "") for _record, entry in matched),
                     )
                     _learn_mapping_from_receipt(matched)
-                    replies.append("核验金额、账户无误")
+                    lines_ok = ["核验金额、账户无误"]
+                    for _record, entry in matched:
+                        lines_ok.append(
+                            f"- {entry.get('entry_id', '')}｜{entry.get('customer_name', '')}"
+                            f"｜{entry.get('account_id', '')}"
+                            f"｜应充值 {_fmt_money(entry.get('recharge_amount_coin'))}"
+                        )
+                    replies.append("\n".join(lines_ok))
                 else:
                     lines_out = [
                         f"**回执核验有差异**（匹配 {len(matched)}/{len(records)} 条）："
