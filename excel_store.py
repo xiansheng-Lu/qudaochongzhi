@@ -38,6 +38,7 @@ _AMOUNT_KEYS = {
     "order_amount_cash", "recharge_amount_coin", "outbound_payment_amount",
     "service_fee_amount", "offset_amount", "received_amount", "refund_amount",
 }
+_POLICY_KEYS = {"customer_policy", "internal_policy"}
 _BIZ_COLUMN = {key: idx + 1 for idx, key in enumerate(_BIZ_KEYS)}
 _META_COLUMNS = [
     ("entry_id", "条目编号"),
@@ -120,7 +121,7 @@ def _money_text(value: Any) -> str:
 def _excel_value(key: str, value: Any) -> Any:
     if value in (None, ""):
         return None
-    if key in _AMOUNT_KEYS:
+    if key in _AMOUNT_KEYS or key in _POLICY_KEYS:
         try:
             return float(Decimal(str(value)))
         except InvalidOperation:

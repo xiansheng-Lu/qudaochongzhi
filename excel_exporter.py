@@ -10,20 +10,24 @@
 from __future__ import annotations
 
 import io
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 import recharge_ledger
 
 
-# 样式常量与 output/渠道充值台账_2026-11_复刻.xlsx 保持一致（2026-12-15 同步）。
-_CELL_FONT = Font(name="微软雅黑", size=11)
+# 样式常量与 output/渠道充值台账_2026-11_复刻.xlsx 保持一致（2026-12-16 逐格核对补齐）。
+_CELL_FONT = Font(name="微软雅黑", size=11, color="FF000000")
 _TICKET_CHANNEL_FONT = Font(name="微软雅黑", size=11, color="FFDE322C")
-_HEADER_FONT = Font(name="微软雅黑", size=12, bold=True)
+_PLATFORM_FONT = Font(name="微软雅黑", size=11, bold=True, color="FFFFFFFF")
+_HEADER_FONT = Font(name="微软雅黑", size=12, bold=True, color="FF000000")
+_HEADER_RED_FONT = Font(name="微软雅黑", size=12, bold=True, color="FFFF0000")
 _CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
 _LEFT = Alignment(horizontal="left", vertical="center")
 _THIN = Side(style="thin", color="BFBFBF")
@@ -57,12 +61,51 @@ MAPPING_WIDTHS = [18.0, 22.0, 42.0, 10.0, 20.0]
 
 
 _AMOUNT_COLUMNS = {col for col, (_label, key) in enumerate(recharge_ledger.LEDGER_FIELDS, start=1) if key in recharge_ledger._AMOUNT_KEYS}
+_POLICY_COLUMNS = {col for col, (_label, key) in enumerate(recharge_ledger.LEDGER_FIELDS, start=1) if key in ("customer_policy", "internal_policy")}
 _ACCOUNT_ID_COLUMN = next(col for col, (_label, key) in enumerate(recharge_ledger.LEDGER_FIELDS, start=1) if key == "account_id")
 _TICKET_NO_COLUMN = next(col for col, (_label, key) in enumerate(recharge_ledger.LEDGER_FIELDS, start=1) if key == "ticket_no")
+_PAYING_ENTITY_COLUMN = next(col for col, (_label, key) in enumerate(recharge_ledger.LEDGER_FIELDS, start=1) if key == "paying_entity")
+# 复刻版表头红字列：对客政策、应充值金额（币）、对内政策
+_HEADER_RED_COLUMNS = {7, 9, 13}
 _PAYMENT_MERGE_COLUMNS = [
     col for col, (_label, key) in enumerate(recharge_ledger.LEDGER_FIELDS, start=1)
     if key in ("received_amount", "received_at")
 ]
+
+
+def _cell_value(col_idx: int, value: Any) -> Any:
+    """政策乘数按数值写入（复刻版为数值），避免 Excel 把数字识别为文本。"""
+    if col_idx in _POLICY_COLUMNS and isinstance(value, str):
+        try:
+            return float(Decimal(value))
+        except (InvalidOperation, ValueError):
+            return value
+    return value
+
+
+def _apply_entry_cell_style(cell, col_idx: int, value: Any) -> None:
+    """数据行单元格样式（与复刻版一致）。"""
+    cell.font = _CELL_FONT
+    cell.alignment = _CENTER
+    cell.border = _BORDER
+    cell.fill = PatternFill(fill_type=None)
+    if col_idx in _DATA_FILLS:
+        cell.fill = PatternFill("solid", fgColor=_DATA_FILLS[col_idx])
+    if col_idx == 2:
+        cell.font = _PLATFORM_FONT
+        cell.fill = PatternFill("solid", fgColor="FF45B076")
+    elif col_idx == _TICKET_NO_COLUMN:
+        if value == "渠道":
+            cell.font = _TICKET_CHANNEL_FONT
+            cell.fill = PatternFill("solid", fgColor="FFFFE9E8")
+        elif value not in (None, ""):
+            cell.fill = PatternFill("solid", fgColor="FFFFFFFF")
+    elif col_idx == _PAYING_ENTITY_COLUMN and value not in (None, ""):
+        cell.fill = PatternFill("solid", fgColor="FFEBEBEB" if value == "回款" else "FFD6E5FF")
+    if col_idx == _ACCOUNT_ID_COLUMN:
+        cell.number_format = "@"
+    elif col_idx in _AMOUNT_COLUMNS:
+        cell.number_format = _MONEY_FORMAT
 
 
 def new_ledger_workbook() -> Workbook:
@@ -83,7 +126,7 @@ def new_ledger_workbook() -> Workbook:
 
     for col_idx, (label, _key) in enumerate(recharge_ledger.LEDGER_FIELDS, start=1):
         cell = ws.cell(row=2, column=col_idx, value=label)
-        cell.font = _HEADER_FONT
+        cell.font = _HEADER_RED_FONT if col_idx in _HEADER_RED_COLUMNS else _HEADER_FONT
         cell.fill = PatternFill("solid", fgColor=_FIELD_FILLS[col_idx - 1])
         cell.alignment = _CENTER
         cell.border = _BORDER
@@ -94,21 +137,18 @@ def new_ledger_workbook() -> Workbook:
 
 
 def write_entry_row(ws, row_idx: int, entry: dict[str, Any]) -> None:
-    """按台账数据行样式把一条记录写入指定行（23 个业务列）。"""
+    """按台账数据行样式把一条记录写入指定行（23 个业务列）。
+
+    合并单元格区域内的非左上角单元格只补样式、不写值，避免覆盖合并内容。
+    """
     ws.row_dimensions[row_idx].height = _ROW_HEIGHT_DATA
     for col_idx, value in enumerate(recharge_ledger.row_values(entry), start=1):
-        cell = ws.cell(row=row_idx, column=col_idx, value=value)
-        cell.font = _CELL_FONT
-        cell.alignment = _CENTER
-        cell.border = _BORDER
-        if col_idx in _DATA_FILLS:
-            cell.fill = PatternFill("solid", fgColor=_DATA_FILLS[col_idx])
-        if col_idx == _TICKET_NO_COLUMN and value == "渠道":
-            cell.font = _TICKET_CHANNEL_FONT
-        if col_idx == _ACCOUNT_ID_COLUMN and value:
-            cell.number_format = "@"
-        elif col_idx in _AMOUNT_COLUMNS and value not in (None, ""):
-            cell.number_format = _MONEY_FORMAT
+        cell = ws.cell(row=row_idx, column=col_idx)
+        if isinstance(cell, MergedCell):
+            _apply_entry_cell_style(cell, col_idx, value)
+            continue
+        cell.value = _cell_value(col_idx, value)
+        _apply_entry_cell_style(cell, col_idx, cell.value)
 
 
 def merge_payment_rows(ws, start_row: int, end_row: int) -> None:
@@ -119,11 +159,7 @@ def merge_payment_rows(ws, start_row: int, end_row: int) -> None:
         ws.merge_cells(start_row=start_row, start_column=col, end_row=end_row, end_column=col)
         for r in range(start_row, end_row + 1):
             cell = ws.cell(row=r, column=col)
-            cell.font = _CELL_FONT
-            cell.alignment = _CENTER
-            cell.border = _BORDER
-            if col in _AMOUNT_COLUMNS:
-                cell.number_format = _MONEY_FORMAT
+            _apply_entry_cell_style(cell, col, cell.value)
 
 
 def add_mapping_sheet(wb) -> None:

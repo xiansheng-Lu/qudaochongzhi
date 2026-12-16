@@ -299,6 +299,30 @@ gdt-k-33-123456-77777777-215699540678-94
         self.assertIsNone(excel_store.get_customer_account("77777777"))
         self.assertEqual(excel_store.list_entries()[0]["entity_name"], "")
 
+    def test_k_policy_numeric_and_reference_style(self) -> None:
+        self._send(MSG_FULL.replace("提单号：TD20261215001\n", ""))
+        wb = openpyxl.load_workbook(config.LEDGER_XLSX_PATH)
+        ws = wb[excel_exporter.LEDGER_SHEET_TITLE]
+        # 政策乘数落表为数值（与复刻版一致），不是文本
+        self.assertIn(type(ws["G3"].value), (int, float))
+        self.assertEqual(float(ws["G3"].value), 1.0)
+        self.assertIsInstance(ws["M3"].value, float)
+        self.assertEqual(ws["M3"].value, 1.005)
+        # 空金额单元格也预置两位小数格式
+        self.assertEqual(ws["N3"].number_format, "#,##0.00")
+        self.assertEqual(ws["O3"].number_format, "#,##0.00")
+        self.assertEqual(ws["J3"].number_format, "#,##0.00")
+        # 复刻版样式要点：投放平台绿底加粗白字、渠道提单号红字浅红底、表头政策列红字
+        self.assertTrue(ws["B3"].font.bold)
+        self.assertEqual(ws["B3"].fill.fgColor.rgb, "FF45B076")
+        self.assertEqual(ws["B3"].font.color.rgb, "FFFFFFFF")
+        self.assertEqual(ws["L3"].font.color.rgb, "FFDE322C")
+        self.assertEqual(ws["L3"].fill.fgColor.rgb, "FFFFE9E8")
+        self.assertEqual(ws["G2"].font.color.rgb, "FFFF0000")
+        self.assertEqual(ws["I2"].font.color.rgb, "FFFF0000")
+        self.assertEqual(ws["M2"].font.color.rgb, "FFFF0000")
+        self.assertEqual(ws["A2"].font.color.rgb, "FF000000")
+
     def test_j_receipt_with_wrong_entity_is_not_confirmed(self) -> None:
         self._send(MSG_FULL)
         receipt = """资金账户记录
