@@ -15,6 +15,8 @@ from tencentcloud.common import credential
 from tencentcloud.common.exception.tencent_cloud_sdk_exception import (
     TencentCloudSDKException,
 )
+from tencentcloud.common.profile.client_profile import ClientProfile
+from tencentcloud.common.profile.http_profile import HttpProfile
 from tencentcloud.ocr.v20181119 import models, ocr_client
 
 import config
@@ -23,6 +25,10 @@ logger = logging.getLogger("recharge_bot.ocr")
 
 # SDK 客户端是线程安全的，初始化一次即可
 _client: Optional[ocr_client.OcrClient] = None
+
+# OCR HTTP 请求超时（秒）。必须显式设置：默认值过长且此前为同步阻塞调用，
+# 一旦网络异常会冻结整个异步事件循环。
+_OCR_HTTP_TIMEOUT = 15
 
 
 def _get_client() -> Optional[ocr_client.OcrClient]:
@@ -38,8 +44,14 @@ def _get_client() -> Optional[ocr_client.OcrClient]:
             config.TENCENT_OCR_SECRET_ID,
             config.TENCENT_OCR_SECRET_KEY,
         )
-        _client = ocr_client.OcrClient(cred, config.TENCENT_OCR_REGION)
-        logger.info("腾讯云 OCR 客户端初始化成功 region=%s", config.TENCENT_OCR_REGION)
+        http_profile = HttpProfile()
+        http_profile.reqTimeout = _OCR_HTTP_TIMEOUT
+        client_profile = ClientProfile()
+        client_profile.httpProfile = http_profile
+        _client = ocr_client.OcrClient(
+            cred, config.TENCENT_OCR_REGION, client_profile
+        )
+        logger.info("腾讯云 OCR 客户端初始化成功 region=%s timeout=%ds", config.TENCENT_OCR_REGION, _OCR_HTTP_TIMEOUT)
     except Exception:
         logger.exception("腾讯云 OCR 客户端初始化失败")
     return _client
@@ -60,9 +72,9 @@ def recognize_image_bytes(image_bytes: bytes) -> Optional[str]:
         return None
 
     try:
-        req = models.GeneralBasicOCRRequest()
+        req = models.GeneralAccurateOCRRequest()
         req.ImageBase64 = base64.b64encode(image_bytes).decode("ascii")
-        resp = client.GeneralBasicOCR(req)
+        resp = client.GeneralAccurateOCR(req)
     except TencentCloudSDKException as e:
         logger.error("腾讯云 OCR 调用失败: code=%s msg=%s", e.code, e.message)
         return None
