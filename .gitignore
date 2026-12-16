@@ -8,6 +8,11 @@ __pycache__/
 *.pyc
 *.pyo
 recharge_orders.db
+recharge_ledger.db
+recharge_ledger.db-*
+recharge_ledger.xlsx
+recharge_ledger.lock
+output/
 bot_run.log
 evidence/
 
@@ -17,3 +22,4 @@ evidence/
 
 # WorkBuddy 本地工作数据
 .workbuddy/
+.sheet-materials/
