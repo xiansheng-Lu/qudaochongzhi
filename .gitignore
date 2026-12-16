@@ -11,6 +11,11 @@ recharge_orders.db
 recharge_ledger.db
 recharge_ledger.db-*
 recharge_ledger.xlsx
+recharge_ledger.xlsx.tmp
+pending_ledger_entries.json
+pending_ledger_entries.json.tmp
+user_map.json
+user_map.json.tmp
 recharge_ledger.lock
 output/
 bot_run.log

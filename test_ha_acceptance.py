@@ -4,7 +4,6 @@ import asyncio
 import io
 import json
 import os
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,8 +13,8 @@ import openpyxl
 os.environ["LOG_TO_FILE"] = "false"
 
 import config
-import database
 import excel_exporter
+import excel_store
 import main
 
 
@@ -75,32 +74,26 @@ def _frame(text: str) -> dict:
 class HaAcceptanceTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
-        self._orig_db = config.DB_PATH
         self._orig_xlsx = config.LEDGER_XLSX_PATH
         self._orig_webhook = config.SMARTSHEET_WEBHOOK_URL
         self._orig_client = main._client
-        self._orig_dirty = main._excel_dirty
         self._orig_sheet_dirty = main._smartsheet_dirty
-        config.DB_PATH = os.path.join(self._tmp.name, "acceptance.db")
         config.LEDGER_XLSX_PATH = os.path.join(self._tmp.name, "acceptance.xlsx")
-        # 验收测试只碰临时库，禁止把测试行推到真实在线台账
+        # 验收测试只碰临时台账，禁止把测试行推到真实在线台账
         config.SMARTSHEET_WEBHOOK_URL = ""
-        database.init_db()
+        excel_store.ensure_workbook()
         seed = Path(__file__).parent / "output" / "customer_seed.json"
         for record in json.loads(seed.read_text(encoding="utf-8")):
-            database.upsert_customer_account(
-                record["account_id"], record["customer_name"], record["entity_name"]
+            excel_store.upsert_customer_account(
+                record["account_id"], record["customer_name"], record["entity_name"], source="种子"
             )
         self.client = _FakeClient()
         main._client = self.client
-        main._excel_dirty = False
 
     def tearDown(self) -> None:
-        config.DB_PATH = self._orig_db
         config.LEDGER_XLSX_PATH = self._orig_xlsx
         config.SMARTSHEET_WEBHOOK_URL = self._orig_webhook
         main._client = self._orig_client
-        main._excel_dirty = self._orig_dirty
         main._smartsheet_dirty = self._orig_sheet_dirty
         self._tmp.cleanup()
 
@@ -108,23 +101,39 @@ class HaAcceptanceTest(unittest.TestCase):
         asyncio.run(main.handle_text_message(_frame(text)))
 
     def _count(self) -> int:
-        conn = sqlite3.connect(config.DB_PATH)
+        return len(excel_store.list_entries())
+
+    def _send_with_images(self, text: str, image_texts: list[str]) -> None:
+        original_images = main._image_texts
+
+        async def fake_images(client, frame, image_infos):
+            return image_texts
+
+        main._image_texts = fake_images
         try:
-            return conn.execute("SELECT COUNT(*) FROM recharge_ledger").fetchone()[0]
+            asyncio.run(main.handle_text_message(
+                _frame(text),
+                {
+                    "userid": "wouqikCAAAEKbvfDx3sWwkvuHumxTMog",
+                    "chatid": "acceptance-chat",
+                    "chattype": "group",
+                    "content": text,
+                    "image_infos": [{"url": "fake"}],
+                },
+            ))
         finally:
-            conn.close()
+            main._image_texts = original_images
 
     def test_a_register_dedup_and_override(self) -> None:
         # 1. 正常登记
         self._send(MSG_FULL)
         reply = self.client.replies[-1]
-        self.assertIn("已登记 1 条", reply)
-        self.assertIn("应充值 10000.00 币", reply)
-        self.assertIn("下单现金 10000.00", reply)
-        self.assertIn("对外打款 9950.25", reply)
+        self.assertEqual(reply, "已登记台账")
+        self.assertNotIn("应充值", reply)
+        self.assertNotIn("LD-", reply)
         self.assertEqual(self._count(), 1)
         self.assertTrue(os.path.exists(config.LEDGER_XLSX_PATH))
-        entry_id = database.list_ledger_entries()[0]["entry_id"]
+        entry_id = excel_store.list_entries()[0]["entry_id"]
         # 2. 10 分钟内重发同内容：幂等命中，不重复登记
         self._send(MSG_FULL)
         reply = self.client.replies[-1]
@@ -135,7 +144,7 @@ class HaAcceptanceTest(unittest.TestCase):
         # 3. 加「确认新单」显式再登记一单
         self._send(MSG_FULL + "\n确认新单")
         reply = self.client.replies[-1]
-        self.assertIn("已登记", reply)
+        self.assertTrue(reply.startswith("已登记"))
         self.assertEqual(self._count(), 2)
 
     def test_b_blocked_when_receipt_declared_without_screenshot(self) -> None:
@@ -145,26 +154,30 @@ class HaAcceptanceTest(unittest.TestCase):
         self.assertIn("声明了收款金额但未提供打款截图", reply)
         self.assertEqual(self._count(), 0)
 
-    def test_c_excel_failure_does_not_block_registration(self) -> None:
-        original = excel_exporter.write_ledger_xlsx
+    def test_c_excel_busy_queues_and_auto_flushes(self) -> None:
+        original_save = excel_store._save_wb
 
-        def broken(entries, path):
-            raise PermissionError("模拟 Excel 被占用")
+        def busy(wb, backup=True):
+            raise excel_store.LedgerWriteError("模拟 Excel 被占用")
 
-        excel_exporter.write_ledger_xlsx = broken
+        excel_store._save_wb = busy
         try:
             self._send(MSG_FULL)
         finally:
-            excel_exporter.write_ledger_xlsx = original
+            excel_store._save_wb = original_save
         reply = self.client.replies[-1]
-        self.assertIn("已登记", reply)
-        self.assertIn("Excel 台账同步失败，已标记每 30 秒自动重试", reply)
+        self.assertIn("已登记台账", reply)
+        self.assertIn("暂被占用", reply)
+        self.assertIn("自动补写", reply)
+        # 文件被占用期间先排队，尚未落进台账
+        self.assertTrue(excel_store.has_pending())
+        self.assertEqual(self._count(), 0)
+        # 看门狗补写路径：Excel 释放后写入台账、清空队列，且只分配一个条目编号
+        flushed = excel_store.flush_pending()
+        self.assertEqual(len(flushed), 1)
+        self.assertTrue(flushed[0]["entry_id"].startswith("LD-"))
+        self.assertFalse(excel_store.has_pending())
         self.assertEqual(self._count(), 1)
-        self.assertTrue(main._excel_dirty)
-        # 看门狗重试路径：Excel 恢复后可同步成功并清脏标记
-        self.assertTrue(main._sync_ledger_xlsx())
-        self.assertFalse(main._excel_dirty)
-        self.assertTrue(os.path.exists(config.LEDGER_XLSX_PATH))
 
     def test_d_process_timeout_replies(self) -> None:
         original_timeout = main._PROCESS_TIMEOUT
@@ -199,31 +212,12 @@ class HaAcceptanceTest(unittest.TestCase):
 转账金额 ¥80,000.00
 付款方户名 相艳廷
 收款人 杨加丽"""
-        original_images = main._image_texts
-
-        async def fake_images(client, frame, image_infos):
-            return [payment]
-
-        main._image_texts = fake_images
-        try:
-            asyncio.run(main.handle_text_message(
-                _frame(msg),
-                {
-                    "userid": "wouqikCAAAEKbvfDx3sWwkvuHumxTMog",
-                    "chatid": "acceptance-chat",
-                    "chattype": "group",
-                    "content": msg,
-                    "image_infos": [{"url": "fake"}],
-                },
-            ))
-        finally:
-            main._image_texts = original_images
-        entries = database.list_ledger_entries()
+        self._send_with_images(msg, [payment])
+        entries = excel_store.list_entries()
         self.assertEqual(len(entries), 2)
         self.assertEqual(entries[0]["received_amount"], "80000.00")
         self.assertEqual(entries[0]["received_at"], "2026-11-01 10:54")
-        self.assertTrue(entries[0]["payment_group"])
-        self.assertEqual(entries[0]["payment_group"], entries[1]["payment_group"])
+        self.assertEqual(entries[1]["received_amount"], "")
         wb = openpyxl.load_workbook(config.LEDGER_XLSX_PATH)
         ws = wb.active
         merges = {str(m) for m in ws.merged_cells.ranges}
@@ -248,13 +242,61 @@ class HaAcceptanceTest(unittest.TestCase):
         self.assertNotIn("O5:O5", merges)
         self.assertEqual(ws["O5"].value, 5000.0)
 
-    def test_e_wal_mode_enabled(self) -> None:
-        conn = sqlite3.connect(config.DB_PATH)
-        try:
-            mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
-        finally:
-            conn.close()
-        self.assertEqual(mode.lower(), "wal")
+    def test_h_receipt_verified_reply_is_short(self) -> None:
+        self._send(MSG_FULL)
+        receipt = """资金账户记录
+2026-12-16 14:00:00
+福建云赢科技有限公司
+86389816
+子账号
+gdt-k-33-123456-86389816-215699540678-94
+服务商转账(转出)
+支出
+10,000.00"""
+        self._send_with_images("小易", [receipt])
+        self.assertEqual(self.client.replies[-1], "核验无误")
+        # 回执里的公司名不覆盖客户映射中已登记的主体
+        mapping = excel_store.get_customer_account("86389816")
+        self.assertEqual(mapping["entity_name"], "云南翡翠王朝网络科技有限公司")
+        self.assertEqual(mapping["customer_name"], "翡翠王朝")
+
+    def test_i_receipt_learns_new_mapping_and_backfills_entity(self) -> None:
+        msg = """渠道合作方：福建云赢
+投放平台：ADQ
+充值账号ID：77777777
+充值金额：5000
+对客政策：0%
+对内政策：0.5%
+备注：新账户自动累计验证"""
+        self._send(msg)
+        reply = self.client.replies[-1]
+        self.assertIn("已登记台账", reply)
+        self.assertIn("77777777 未在客户映射中登记", reply)
+        entry = excel_store.list_entries()[0]
+        self.assertEqual(entry["entity_name"], "")
+        self.assertEqual(entry["customer_name"], "")
+        receipt = """资金账户记录
+2026-12-16 15:00:00
+测试主体科技有限公司
+77777777
+子账号
+gdt-k-33-123456-77777777-215699540678-94
+服务商转账(转出)
+支出
+5,000.00"""
+        self._send_with_images("小易", [receipt])
+        self.assertEqual(self.client.replies[-1], "核验无误")
+        mapping = excel_store.get_customer_account("77777777")
+        self.assertIsNotNone(mapping)
+        self.assertEqual(mapping["entity_name"], "测试主体科技有限公司")
+        self.assertEqual(mapping["source"], "回执")
+        # 台账原行缺失的主体被回填
+        entry = excel_store.list_entries()[0]
+        self.assertEqual(entry["entity_name"], "测试主体科技有限公司")
+        # 后续再登记同账户可直接带出主体
+        resolved = excel_store.resolve_account("77777777")
+        self.assertEqual(resolved["entity_name"], "测试主体科技有限公司")
+        self.assertEqual(resolved["source"], "回执")
 
 
 if __name__ == "__main__":

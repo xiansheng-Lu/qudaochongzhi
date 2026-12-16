@@ -9,7 +9,6 @@ services:
       - .env
     environment:
       TZ: Asia/Shanghai
-      DB_PATH: /app/data/recharge_ledger.db
       LEDGER_XLSX_PATH: /app/data/recharge_ledger.xlsx
       LOG_TO_FILE: "false"
     volumes:

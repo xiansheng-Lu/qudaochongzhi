@@ -2,14 +2,14 @@
 """充值需求识别回归测试。"""
 import json
 import os
-import sqlite3
 import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
 
 import config
-import database
+import excel_exporter
+import excel_store
 import image_fields
 import recharge_request
 import smartsheet_sync
@@ -89,14 +89,23 @@ PAYMENT_TWO = """交易成功
 class RechargeRequestTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        database.init_db()
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls._orig_xlsx = config.LEDGER_XLSX_PATH
+        config.LEDGER_XLSX_PATH = os.path.join(cls._tmp.name, "requests.xlsx")
+        excel_store.ensure_workbook()
         seed = Path(__file__).parent / "output" / "customer_seed.json"
         for record in json.loads(seed.read_text(encoding="utf-8")):
-            database.upsert_customer_account(
+            excel_store.upsert_customer_account(
                 record["account_id"],
                 record["customer_name"],
                 record["entity_name"],
+                source="种子",
             )
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        config.LEDGER_XLSX_PATH = cls._orig_xlsx
+        cls._tmp.cleanup()
 
     def test_message_one_multi_account(self) -> None:
         requests = recharge_request.parse_requests(MESSAGE_ONE)
@@ -115,11 +124,11 @@ class RechargeRequestTest(unittest.TestCase):
         self.assertTrue(all(r.entity_name == "连云港江禾月商贸有限公司" for r in requests))
 
     def test_dedup_recent_ledger_within_window(self) -> None:
-        original = config.DB_PATH
+        original = config.LEDGER_XLSX_PATH
         with tempfile.TemporaryDirectory() as tmp:
-            config.DB_PATH = os.path.join(tmp, "dedup_test.db")
+            config.LEDGER_XLSX_PATH = os.path.join(tmp, "dedup_test.xlsx")
             try:
-                database.init_db()
+                excel_store.ensure_workbook()
                 entry = {
                     "account_id": "86389816",
                     "recharge_amount_coin": "10000.00",
@@ -128,9 +137,9 @@ class RechargeRequestTest(unittest.TestCase):
                     "internal_policy": "1.005",
                     "parse_status": "待核对",
                 }
-                created = database.create_ledger_entry(entry)
+                created = excel_store.append_entries([dict(entry)])[0]
                 # 数值等价写法视为同一需求，命中原条目
-                hit = database.find_recent_ledger_duplicate({
+                hit = excel_store.find_recent_duplicate({
                     "account_id": "86389816",
                     "recharge_amount_coin": "10000",
                     "order_amount_cash": "10000",
@@ -140,19 +149,14 @@ class RechargeRequestTest(unittest.TestCase):
                 self.assertIsNotNone(hit)
                 self.assertEqual(hit["entry_id"], created["entry_id"])
                 # 金额、政策、账户任一不同不命中
-                self.assertIsNone(database.find_recent_ledger_duplicate({**entry, "order_amount_cash": "9000.00"}))
-                self.assertIsNone(database.find_recent_ledger_duplicate({**entry, "internal_policy": "1.035"}))
-                self.assertIsNone(database.find_recent_ledger_duplicate({**entry, "account_id": "99999999"}))
+                self.assertIsNone(excel_store.find_recent_duplicate({**entry, "order_amount_cash": "9000.00"}))
+                self.assertIsNone(excel_store.find_recent_duplicate({**entry, "internal_policy": "1.035"}))
+                self.assertIsNone(excel_store.find_recent_duplicate({**entry, "account_id": "99999999"}))
                 # 超出 10 分钟窗口不命中
-                conn = sqlite3.connect(config.DB_PATH)
-                try:
-                    conn.execute("UPDATE recharge_ledger SET created_at = '2020-01-01 00:00:00'")
-                    conn.commit()
-                finally:
-                    conn.close()
-                self.assertIsNone(database.find_recent_ledger_duplicate(entry, window_minutes=10))
+                excel_store.update_entry(created["entry_id"], {"created_at": "2020-01-01 00:00:00"})
+                self.assertIsNone(excel_store.find_recent_duplicate(entry, window_minutes=10))
             finally:
-                config.DB_PATH = original
+                config.LEDGER_XLSX_PATH = original
 
     def test_numbered_separator_blocks(self) -> None:
         text = "===== 1 =====\n" + MESSAGE_TWO + "\n===== 2 =====\n" + MESSAGE_THREE
@@ -469,6 +473,94 @@ gdt-k-33-83518817-91431017-215699096353-68
         )
         entry = recharge_request.to_ledger_entry(requests[0], payments, attach_payment=True)
         self.assertEqual(entry.paying_entity, "杨加丽")
+
+    def test_unmapped_account_keeps_message_values(self) -> None:
+        msg = """渠道合作方：声势数智
+客户名称：新客户A
+充值主体：新客户A科技有限公司
+充值账号ID：76543210
+广告金额：3000
+对客政策：0%
+"""
+        requests = recharge_request.parse_requests(msg)
+        self.assertEqual(len(requests), 1)
+        recharge_request.resolve_customers(requests)
+        request = requests[0]
+        self.assertEqual(request.customer_name, "新客户A")
+        self.assertEqual(request.entity_name, "新客户A科技有限公司")
+        self.assertTrue(any("76543210 未在客户映射中登记" in w for w in request.warnings))
+        payments = recharge_request.merge_payments([])
+        blocked, _warnings = recharge_request.validate_requests(requests, payments)
+        self.assertFalse(blocked)
+
+    def test_mapping_without_entity_keeps_message_entity(self) -> None:
+        original = config.LEDGER_XLSX_PATH
+        with tempfile.TemporaryDirectory() as tmp:
+            config.LEDGER_XLSX_PATH = os.path.join(tmp, "partial.xlsx")
+            try:
+                excel_store.ensure_workbook()
+                wb = __import__("openpyxl").load_workbook(config.LEDGER_XLSX_PATH)
+                ws = wb[excel_exporter.MAPPING_SHEET_TITLE]
+                ws.append(["88888888", "仅简称", "", "种子", "2026-12-16 10:00:00"])
+                wb.save(config.LEDGER_XLSX_PATH)
+                msg = """渠道合作方：福建云赢
+客户名称：仅简称
+充值主体：消息带出的主体有限公司
+充值账号ID：88888888
+充值金额：1000
+对客政策：0%
+"""
+                requests = recharge_request.parse_requests(msg)
+                recharge_request.resolve_customers(requests)
+                request = requests[0]
+                self.assertEqual(request.customer_name, "仅简称")
+                self.assertEqual(request.entity_name, "消息带出的主体有限公司")
+                self.assertEqual(request.warnings, [])
+            finally:
+                config.LEDGER_XLSX_PATH = original
+
+    def test_learn_from_receipt_accumulates_mapping_and_backfills_entity(self) -> None:
+        original = config.LEDGER_XLSX_PATH
+        with tempfile.TemporaryDirectory() as tmp:
+            config.LEDGER_XLSX_PATH = os.path.join(tmp, "learn.xlsx")
+            try:
+                excel_store.ensure_workbook()
+                entry = {
+                    "account_id": "66666666",
+                    "customer_name": "",
+                    "entity_name": "",
+                    "recharge_amount_coin": "2000.00",
+                    "order_amount_cash": "2000.00",
+                    "customer_policy": "1",
+                    "internal_policy": "1.005",
+                }
+                created = excel_store.append_entries([entry])[0]
+                learned = excel_store.learn_from_receipt([{
+                    "entry_id": created["entry_id"],
+                    "account_id": "66666666",
+                    "customer_name": "回执客户",
+                    "entity_name": "回执主体有限公司",
+                }])
+                self.assertEqual(learned, 1)
+                mapping = excel_store.get_customer_account("66666666")
+                self.assertEqual(mapping["customer_name"], "回执客户")
+                self.assertEqual(mapping["entity_name"], "回执主体有限公司")
+                self.assertEqual(mapping["source"], "回执")
+                rows = excel_store.list_entries()
+                self.assertEqual(rows[0]["entity_name"], "回执主体有限公司")
+                # 已有非空值不被后续回执覆盖
+                excel_store.learn_from_receipt([{
+                    "entry_id": created["entry_id"],
+                    "account_id": "66666666",
+                    "customer_name": "其他客户",
+                    "entity_name": "其他主体有限公司",
+                }])
+                mapping = excel_store.get_customer_account("66666666")
+                self.assertEqual(mapping["customer_name"], "回执客户")
+                self.assertEqual(mapping["entity_name"], "回执主体有限公司")
+                self.assertEqual(excel_store.list_entries()[0]["entity_name"], "回执主体有限公司")
+            finally:
+                config.LEDGER_XLSX_PATH = original
 
     def test_smartsheet_values_mapping_and_format(self) -> None:
         entry = {

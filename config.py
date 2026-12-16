@@ -34,8 +34,7 @@ TENCENT_OCR_SECRET_ID = _env("TENCENT_OCR_SECRET_ID")
 TENCENT_OCR_SECRET_KEY = _env("TENCENT_OCR_SECRET_KEY")
 TENCENT_OCR_REGION = _env("TENCENT_OCR_REGION", "ap-shanghai")
 
-# 数据存储路径
-DB_PATH = _env("DB_PATH", "recharge_ledger.db")
+# 数据存储路径：Excel 台账是唯一正本（客户映射页也在同一工作簿内）
 LEDGER_XLSX_PATH = _env("LEDGER_XLSX_PATH", str(BASE_DIR / "recharge_ledger.xlsx"))
 
 # 企微智能表格（在线台账）工作表 Webhook；留空则不启用在线同步

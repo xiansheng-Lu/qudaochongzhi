@@ -4,7 +4,8 @@
 基于 wecom-aibot-sdk 长连接。当前只做：
 1. 识别群内充值需求文字或图片 OCR 文字；
 2. 解析客户打款截图中的到款字段；
-3. 写入新台账并同步维护 Excel。
+3. 写入 Excel 台账（唯一正本）并自动累计客户映射；
+4. 增量推送到企微在线智能表格；回执截图核验台账记录。
 """
 import asyncio
 import logging
@@ -13,18 +14,19 @@ import re
 import sys
 import time
 import traceback
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
 import config
-import database
-import excel_exporter
+import excel_store
 import ocr_tencent
 import recharge_detector
 import recharge_request
 import receipt_verify
 import smartsheet_sync
+import user_store
 
 from wecom_aibot_sdk import WSClient, WSAuthFailureError, WSReconnectExhaustedError
 
@@ -59,7 +61,7 @@ def _log_exception(context: str) -> None:
     logger.error("%s 发生异常:\n%s", context, traceback.format_exc())
 
 
-_LOCK_FILE = Path(config.DB_PATH).with_suffix(".lock")
+_LOCK_FILE = Path(config.LEDGER_XLSX_PATH).with_suffix(".lock")
 _lock_handle = None
 
 
@@ -86,21 +88,7 @@ def _acquire_single_instance_lock() -> bool:
     return True
 
 
-_excel_dirty = False
 _smartsheet_dirty = False
-
-
-def _sync_ledger_xlsx() -> bool:
-    """把 SQLite 台账同步为 Excel。失败不抛错：置脏标记，看门狗每 30 秒重试。"""
-    global _excel_dirty
-    try:
-        excel_exporter.write_ledger_xlsx(database.list_ledger_entries(), config.LEDGER_XLSX_PATH)
-        _excel_dirty = False
-        return True
-    except Exception:
-        _excel_dirty = True
-        _log_exception("excel_sync")
-        return False
 
 
 def _sync_smartsheet_pending() -> tuple[bool, int]:
@@ -110,15 +98,15 @@ def _sync_smartsheet_pending() -> tuple[bool, int]:
         _smartsheet_dirty = False
         return True, 0
     synced = 0
-    pending = [
-        entry for entry in database.list_ledger_entries()
-        if not entry.get("smartsheet_record_id")
-    ]
     try:
+        pending = [
+            entry for entry in excel_store.list_entries()
+            if not entry.get("smartsheet_record_id")
+        ]
         for entry in pending:
             record_id = smartsheet_sync.push_entry(entry)
             # 推送成功但未返回 record_id 时写占位符，避免重复补写；后续更新需真实 record_id
-            database.update_ledger_entry(
+            excel_store.update_entry(
                 entry["entry_id"], {"smartsheet_record_id": record_id or "-"}
             )
             synced += 1
@@ -129,6 +117,21 @@ def _sync_smartsheet_pending() -> tuple[bool, int]:
         return False, synced
     _smartsheet_dirty = False
     return True, synced
+
+
+def _flush_pending_ledger() -> bool:
+    """Excel 被占用期间排队的登记行补写；仍被占用时静默等下一轮。"""
+    try:
+        flushed = excel_store.flush_pending()
+    except excel_store.LedgerWriteError:
+        logger.warning("待写台账补写失败：Excel 仍被占用，30 秒后重试")
+        return False
+    except Exception:
+        _log_exception("flush_pending_ledger")
+        return False
+    if flushed:
+        logger.info("待写台账队列已补写 %d 条: %s", len(flushed), "、".join(e["entry_id"] for e in flushed))
+    return bool(flushed)
 
 
 def _extract_text(frame: dict[str, Any]) -> dict[str, Any]:
@@ -227,68 +230,15 @@ def _fmt_money(value: Any) -> str:
 def _format_ledger_reply(
     saved: list[dict[str, Any]],
     warnings: list[str],
-    excel_note: str,
+    ledger_note: str,
     smartsheet_note: str = "",
 ) -> str:
-    """登记成功后的群回复：条目、客户、平台、各账户金额与政策、到款状态。"""
-    first = saved[0]
-    ids = "、".join(item["entry_id"] for item in saved)
-    lines = [f"**已登记 {len(saved)} 条**：{ids}"]
-    customer = first.get("customer_name") or ""
-    entity = first.get("entity_name") or ""
-    if customer:
-        lines.append(f"客户：{customer}（{entity}）" if entity else f"客户：{customer}")
-    lines.append(f"平台：{first.get('platform') or '待确认'}")
-
-    for item in saved:
-        prefix = f"{item['entry_id']}｜" if len(saved) > 1 else ""
-        outbound = item.get("outbound_payment_amount")
-        outbound_text = (
-            f"对外打款 {_fmt_money(outbound)}"
-            if outbound not in (None, "")
-            else "对外打款 待确认"
-        )
-        lines.append(
-            f"{prefix}账户 {item.get('account_id') or ''}"
-            f"｜应充值 {_fmt_money(item.get('recharge_amount_coin'))} 币"
-            f"｜下单现金 {_fmt_money(item.get('order_amount_cash'))}"
-            f"｜{outbound_text}"
-        )
-
-    policies = [f"对客 {first.get('customer_policy') or '待确认'}"]
-    internal = first.get("internal_policy") or ""
-    policies.append(f"对内 {internal}" if internal else "对内 未填")
-    lines.append("政策：" + "｜".join(policies))
-
-    paid = [item for item in saved if item.get("received_amount") not in (None, "", 0)]
-    if paid:
-        for item in paid:
-            parts = [f"到款 {_fmt_money(item['received_amount'])}"]
-            if item.get("received_at"):
-                parts.append(f"时间 {item['received_at']}")
-            if item.get("payer"):
-                parts.append(f"打款人 {item['payer']}")
-            if item.get("paying_entity"):
-                parts.append(f"到款主体 {item['paying_entity']}")
-            line = "，".join(parts)
-            if len(paid) == len(saved):
-                if len(saved) > 1:
-                    line = f"{line}（账户 {item.get('account_id') or ''}）"
-            elif len(saved) > 1:
-                line = f"{line}，整单共用（台账合并显示）"
-            lines.append(line)
-    elif first.get("paying_entity") == "回款":
-        lines.append("到款：暂未到账（垫款后到，到款主体记“回款”）")
-    else:
-        lines.append("到款：暂未到账")
-
-    remark = (first.get("remark") or "").strip()
-    if len(saved) == 1 and remark:
-        lines.append(f"备注：{remark}")
+    """登记成功后的群回复：正常只回“已登记台账”，仅在出现需人工留意的提醒或异常时追加说明。"""
+    lines = ["已登记台账"]
     if warnings:
         lines.append("提醒：" + "；".join(warnings))
-    if excel_note:
-        lines.append(excel_note.lstrip("；"))
+    if ledger_note:
+        lines.append(ledger_note)
     if smartsheet_note:
         lines.append(smartsheet_note)
     return "\n".join(lines)
@@ -326,6 +276,8 @@ async def _register_requests(
     skipped: list[dict[str, Any]] = []
     per_account_payments = payments.count > 1 and payments.count == len(requests)
     try:
+        existing = excel_store.list_entries()
+        registered_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         for idx, request in enumerate(requests):
             if per_account_payments:
                 entry = recharge_request.to_ledger_entry(
@@ -344,53 +296,22 @@ async def _register_requests(
             data["requester"] = userid
             duplicate = None
             if _DEDUP_OVERRIDE_KEYWORD not in source_text:
-                duplicate = database.find_recent_ledger_duplicate(
-                    data, window_minutes=_DEDUP_WINDOW_MINUTES
+                duplicate = excel_store.find_recent_duplicate(
+                    data,
+                    window_minutes=_DEDUP_WINDOW_MINUTES,
+                    entries=existing + saved,
                 )
             if duplicate:
                 skipped.append(duplicate)
                 continue
-            saved.append(database.create_ledger_entry(data))
+            data["created_at"] = registered_at
+            saved.append(data)
     except Exception:
         _log_exception("register_requests")
         await _reply_text(client, frame, "需求已识别，但台账写入失败，请联系管理员查看日志。")
         return
 
-    # 整单共用一笔打款（一张或多张截图）覆盖多个账户时，多行共享同一个 payment_group，
-    # 用于 Excel 把到款金额、到款时间合并单元格展示。
-    if (
-        saved
-        and not per_account_payments
-        and payments.count > 0
-        and len(saved) > 1
-        and saved[0].get("received_amount")
-    ):
-        group_id = saved[0]["entry_id"]
-        for item in saved:
-            updated = database.update_ledger_entry(
-                item["entry_id"], {"payment_group": group_id}
-            )
-            if updated:
-                item.update(updated)
-
-    # 数据库提交即登记成功；Excel 是派生视图，同步失败只标记重试，不影响回执
-    excel_note = ""
-    if saved and not _sync_ledger_xlsx():
-        logger.warning("Excel 同步失败，已标记每 30 秒自动重试")
-        excel_note = "；Excel 台账同步失败，已标记每 30 秒自动重试"
-
-    smartsheet_note = ""
-    if saved and smartsheet_sync.is_enabled():
-        online_ok, online_count = await asyncio.to_thread(_sync_smartsheet_pending)
-        if online_ok:
-            logger.info("在线台账已同步 %d 条", online_count)
-        else:
-            logger.warning("在线台账同步失败，已标记每 30 秒自动重试")
-            smartsheet_note = "在线台账同步失败，已标记每 30 秒自动重试"
-
-    saved_ids = "、".join(item["entry_id"] for item in saved)
     skipped_ids = "、".join(item["entry_id"] for item in skipped)
-
     if not saved:
         await _reply_text(
             client, frame,
@@ -400,20 +321,49 @@ async def _register_requests(
         logger.info("重复需求已跳过 %d 条, 原条目=%s", len(skipped), skipped_ids)
         return
 
-    reply = _format_ledger_reply(saved, warnings, excel_note, smartsheet_note)
+    # 整单共用一笔打款（一张或多张截图）覆盖多个账户时，本批多行合并到款金额、到款时间单元格展示
+    merge_payment = (
+        not per_account_payments
+        and payments.count > 0
+        and len(saved) > 1
+        and bool(saved[0].get("received_amount"))
+    )
+
+    ledger_note = ""
+    try:
+        saved = excel_store.append_entries(saved, merge_payment=merge_payment, source="登记")
+    except excel_store.LedgerWriteError:
+        logger.warning("Excel 台账被占用，%d 条登记转入待写队列", len(saved))
+        excel_store.queue_pending(saved, merge_payment=merge_payment)
+        ledger_note = "Excel 台账暂被占用，已进入待写队列，文件释放后自动补写"
+    except Exception:
+        _log_exception("register_requests")
+        await _reply_text(client, frame, "需求已识别，但台账写入失败，请联系管理员查看日志。")
+        return
+
+    smartsheet_note = ""
+    if smartsheet_sync.is_enabled() and not ledger_note:
+        online_ok, online_count = await asyncio.to_thread(_sync_smartsheet_pending)
+        if online_ok:
+            logger.info("在线台账已同步 %d 条", online_count)
+        else:
+            logger.warning("在线台账同步失败，已标记每 30 秒自动重试")
+            smartsheet_note = "在线台账同步失败，已标记每 30 秒自动重试"
+
+    reply = _format_ledger_reply(saved, warnings, ledger_note, smartsheet_note)
     if skipped:
         reply += (
             f"\n另 {len(skipped)} 条与 {_DEDUP_WINDOW_MINUTES} 分钟内已登记的需求重复，"
             f"未重复登记（条目 {skipped_ids}）"
         )
     await _reply_text(client, frame, reply)
-    logger.info("台账已登记 %d 条, account=%s", len(saved), requests[0].account_id)
+    logger.info("台账已登记 %d 条, account=%s, 条目=%s", len(saved), requests[0].account_id, "、".join(item["entry_id"] for item in saved))
 
 
 def _is_user_mapped(userid: str) -> bool:
     if not userid:
         return False
-    name = database.get_user_name(userid)
+    name = user_store.get_user_name(userid)
     return bool(name) and name != userid
 
 
@@ -427,11 +377,32 @@ async def _try_register_name(client: WSClient, frame: dict[str, Any], userid: st
         )
         return
     if 1 <= len(candidate) <= 20:
-        database.set_user_name(userid, candidate)
+        user_store.set_user_name(userid, candidate)
         logger.info("发起人已登记 userid=%s name=%s", userid, candidate)
         await _reply_text(client, frame, f"已登记你的姓名：**{candidate}**")
     else:
         await _reply_text(client, frame, "首次使用请回复你的姓名（1-20字）用于登记，例如：陆文龙")
+
+
+def _learn_mapping_from_receipt(matched: list[tuple[dict[str, Any], dict[str, Any]]]) -> None:
+    """回执核验通过后，把回执上的主体公司名与账户ID自动累计进客户映射，并回填台账缺失主体。"""
+    items = [
+        {
+            "entry_id": entry.get("entry_id", ""),
+            "account_id": record.get("account_id") or entry.get("account_id", ""),
+            "customer_name": entry.get("customer_name", ""),
+            "entity_name": record.get("company", ""),
+        }
+        for record, entry in matched
+    ]
+    try:
+        learned = excel_store.learn_from_receipt(items)
+        if learned:
+            logger.info("回执核验通过，客户映射已累计 %d 条", learned)
+    except excel_store.LedgerWriteError:
+        logger.warning("客户映射回写 Excel 失败（文件被占用），下次核验或登记会继续累计")
+    except Exception:
+        _log_exception("learn_mapping_from_receipt")
 
 
 async def _handle_non_demand_images(
@@ -451,7 +422,7 @@ async def _handle_non_demand_images(
         if image_fields.is_receipt_screenshot(text):
             records = image_fields.parse_receipt_records(text)
             if records:
-                entries = database.list_ledger_entries()
+                entries = excel_store.list_entries()
                 ok, matched, issues = receipt_verify.verify_receipt_records(records, entries)
                 if ok:
                     logger.info(
@@ -459,14 +430,8 @@ async def _handle_non_demand_images(
                         len(matched),
                         "、".join(entry.get("entry_id", "") for _record, entry in matched),
                     )
-                    lines_ok = [f"**回执核验无误**（{len(matched)} 条）"]
-                    for record, entry in matched:
-                        lines_ok.append(
-                            f"账户 {record.get('account_id', '')}"
-                            f"｜支出 {_fmt_money(record.get('amount'))}"
-                            f"｜对应 {entry.get('entry_id', '')}"
-                        )
-                    replies.append("\n".join(lines_ok))
+                    _learn_mapping_from_receipt(matched)
+                    replies.append("核验无误")
                 else:
                     lines_out = [
                         f"**回执核验有差异**（匹配 {len(matched)}/{len(records)} 条）："
@@ -498,7 +463,7 @@ async def _handle_non_demand_images(
                 "仅收到图片，未识别为充值成功回执，也未识别到文字充值需求。"
                 "发充值需求请用文字写清账户、端口和金额并 @机器人；发打款截图请与需求文字放在同一条消息。"
             )
-    await _reply_text(client, frame, "\n".join(replies))
+    await _reply_text(client, frame, "\n".join(dict.fromkeys(replies)))
 
 
 async def _process_text_message(
@@ -645,10 +610,12 @@ _session_started_at: float | None = None
 
 
 async def _watchdog_loop() -> None:
+    global _smartsheet_dirty
     while True:
         await asyncio.sleep(_WATCHDOG_INTERVAL)
-        if _excel_dirty:
-            _sync_ledger_xlsx()
+        if excel_store.has_pending():
+            if await asyncio.to_thread(_flush_pending_ledger) and smartsheet_sync.is_enabled():
+                _smartsheet_dirty = True
         if _smartsheet_dirty:
             await asyncio.to_thread(_sync_smartsheet_pending)
         idle = time.monotonic() - _last_sdk_activity
@@ -730,10 +697,14 @@ async def main() -> None:
         logger.error("配置检查失败: %s", e)
         return
 
-    database.init_db()
-    if not _sync_ledger_xlsx():
-        logger.warning("初始 Excel 台账同步失败，将在后台每 30 秒重试")
-    logger.info("台账就绪 db=%s xlsx=%s", config.DB_PATH, config.LEDGER_XLSX_PATH)
+    try:
+        excel_store.ensure_workbook()
+    except Exception:
+        _log_exception("ensure_ledger_workbook")
+        logger.warning("Excel 台账初始化检查失败（可能被打开占用），写入时会继续重试: %s", config.LEDGER_XLSX_PATH)
+    logger.info("台账就绪 xlsx=%s", config.LEDGER_XLSX_PATH)
+    if excel_store.has_pending():
+        logger.info("存在待写台账队列，看门狗每 30 秒自动补写")
     if smartsheet_sync.is_enabled():
         _smartsheet_dirty = True
         logger.info("在线台账（智能表格）同步已启用，未同步行将在后台补齐")

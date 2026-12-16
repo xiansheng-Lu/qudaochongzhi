@@ -8,7 +8,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-import database
+import excel_store
 import recharge_detector
 from recharge_ledger import (
     LedgerEntry,
@@ -262,22 +262,31 @@ def parse_requests(text: str) -> list[RechargeRequest]:
 
 
 def resolve_customers(requests: list[RechargeRequest]) -> None:
+    """按账户ID查 Excel「客户映射」补全客户简称与主体名称。
+
+    映射中已有非空值以映射为准，消息里写了不同值只提示不阻断；
+    映射缺项或未建档时保留消息自带值，空项留给回执核验自动累计。
+    """
     for request in requests:
-        row = database.get_customer_account(request.account_id)
+        row = excel_store.resolve_account(request.account_id) if request.account_id else None
         if row is None:
             if request.account_id:
-                request.warnings.append(f"账户ID {request.account_id} 未在客户主数据中登记")
+                request.warnings.append(f"账户ID {request.account_id} 未在客户映射中登记")
             continue
-        if request.customer_name and request.customer_name != row["customer_name"]:
-            request.warnings.append(
-                f"消息客户名称「{request.customer_name}」与主数据「{row['customer_name']}」不一致，请确认"
-            )
-        if request.entity_name and request.entity_name != row["entity_name"]:
-            request.warnings.append(
-                f"消息主体「{request.entity_name}」与主数据「{row['entity_name']}」不一致，请确认"
-            )
-        request.customer_name = row["customer_name"]
-        request.entity_name = row["entity_name"]
+        mapped_customer = row["customer_name"]
+        mapped_entity = row["entity_name"]
+        if mapped_customer:
+            if request.customer_name and request.customer_name != mapped_customer:
+                request.warnings.append(
+                    f"消息客户名称「{request.customer_name}」与客户映射「{mapped_customer}」不一致，请确认"
+                )
+            request.customer_name = mapped_customer
+        if mapped_entity:
+            if request.entity_name and request.entity_name != mapped_entity:
+                request.warnings.append(
+                    f"消息主体「{request.entity_name}」与客户映射「{mapped_entity}」不一致，请确认"
+                )
+            request.entity_name = mapped_entity
 
 
 def parse_payment_items(payment_texts: list[str]) -> tuple[list[PaymentSummary], list[str]]:
