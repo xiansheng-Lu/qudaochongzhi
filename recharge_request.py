@@ -21,6 +21,7 @@ from recharge_ledger import (
 
 
 _LABELS: dict[str, tuple[str, ...]] = {
+    "order_date": ("下单日期",),
     "channel_port": ("渠道合作方", "渠道端口", "端口", "渠道"),
     "customer_name": ("客户名称", "客户主体"),
     "entity_name": ("充值主体", "主体名称", "客户名称（主体）"),
@@ -63,6 +64,7 @@ def _service_fee(raw: str) -> Decimal:
 
 @dataclass
 class RechargeRequest:
+    order_date: str = ""
     channel_port: str = ""
     customer_name: str = ""
     entity_name: str = ""
@@ -165,6 +167,15 @@ def normalize_policy(raw: str) -> tuple[str, bool, str]:
     return format(value.normalize(), "f"), False, text
 
 
+def normalize_order_date(raw: str) -> str:
+    """下单日期归一化为 YYYY-MM-DD；未写或无法识别时返回空串（登记时取当天）。"""
+    match = re.search(r"(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})", raw or "")
+    if not match:
+        return ""
+    year, month, day = (int(part) for part in match.groups())
+    return f"{year:04d}-{month:02d}-{day:02d}"
+
+
 def parse_requests(text: str) -> list[RechargeRequest]:
     requests: list[RechargeRequest] = []
     for block in _split_blocks(text):
@@ -172,6 +183,7 @@ def parse_requests(text: str) -> list[RechargeRequest]:
             continue
         values = {key: _block_value(block, labels) for key, labels in _LABELS.items()}
         accounts = _account_items(block)
+        order_date = normalize_order_date(values["order_date"])
         policy_value, policy_ambiguous, policy_raw = normalize_policy(values["policy"])
         internal_policy_value, _internal_ambiguous, _internal_raw = normalize_policy(values["internal_policy"])
         declared_received = parse_money(values["received_amount"])
@@ -194,6 +206,7 @@ def parse_requests(text: str) -> list[RechargeRequest]:
                 recharge_amount, internal_policy_value
             )
             request = RechargeRequest(
+                order_date=order_date,
                 channel_port=values["channel_port"],
                 customer_name=values["customer_name"],
                 entity_name=values["entity_name"],
@@ -236,6 +249,7 @@ def parse_requests(text: str) -> list[RechargeRequest]:
                 recharge_amount, internal_policy_value
             )
             request = RechargeRequest(
+                order_date=order_date,
                 channel_port=values["channel_port"],
                 customer_name=values["customer_name"],
                 entity_name=values["entity_name"],
@@ -403,7 +417,7 @@ def to_ledger_entry(
         paying_entity = _ADVANCE_RECEIVING_ENTITY
 
     return LedgerEntry(
-        order_date=datetime.now().strftime("%Y-%m-%d"),
+        order_date=request.order_date or datetime.now().strftime("%Y-%m-%d"),
         platform=request.platform or "待确认",
         channel_port=request.channel_port,
         customer_name=request.customer_name,

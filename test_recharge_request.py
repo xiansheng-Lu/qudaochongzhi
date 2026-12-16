@@ -589,6 +589,42 @@ gdt-k-33-83518817-91431017-215699096353-68
             finally:
                 config.LEDGER_XLSX_PATH = original
 
+    def test_order_date_and_ticket_no_parsed(self) -> None:
+        msg = """【充值】
+下单日期：2026/11/1
+渠道合作方：福建云赢
+客户名称：翡翠王朝
+投放平台：ADQ
+充值账号ID：86389816
+充值金额：10000
+对客政策：0%
+对内政策：0.5%
+提单号：202611010001"""
+        requests = recharge_request.parse_requests(msg)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].order_date, "2026-11-01")
+        recharge_request.resolve_customers(requests)
+        payments = recharge_request.merge_payments([])
+        entry = recharge_request.to_ledger_entry(requests[0], payments)
+        self.assertEqual(entry.order_date, "2026-11-01")
+        self.assertEqual(entry.ticket_no, "202611010001")
+        self.assertEqual(entry.platform, "ADQ")
+        self.assertEqual(str(entry.outbound_payment_amount), "9950.25")
+        # 未写下单日期时沿用登记当天；日期写法兼容横杠与斜杠
+        plain = recharge_request.parse_requests("""【充值】
+渠道合作方：福建云赢
+客户名称：翡翠王朝
+投放平台：ADQ
+充值账号ID：86389816
+充值金额：10000
+对客政策：0%
+对内政策：0.5%""")[0]
+        self.assertEqual(plain.order_date, "")
+        entry_plain = recharge_request.to_ledger_entry(plain, payments)
+        self.assertRegex(entry_plain.order_date, r"^\d{4}-\d{2}-\d{2}$")
+        dash = recharge_request.parse_requests(msg.replace("2026/11/1", "2026-11-01"))[0]
+        self.assertEqual(dash.order_date, "2026-11-01")
+
     def test_smartsheet_values_mapping_and_format(self) -> None:
         entry = {
             "entry_id": "LD-20261216-099",
