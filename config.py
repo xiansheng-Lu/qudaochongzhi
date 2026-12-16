@@ -35,12 +35,8 @@ TENCENT_OCR_SECRET_KEY = _env("TENCENT_OCR_SECRET_KEY")
 TENCENT_OCR_REGION = _env("TENCENT_OCR_REGION", "ap-shanghai")
 
 # 数据存储路径
-DB_PATH = _env("DB_PATH", "recharge_orders.db")
-
-# 充值工单推送：识别到充值需求后生成 Excel 工单，推送到指定群，
-# 充值运营根据工单前往第三方平台充值。
-WORKORDER_DISPATCH_ENABLED = _env_bool("WORKORDER_DISPATCH_ENABLED")
-WORKORDER_DISPATCH_CHATID = _env("WORKORDER_DISPATCH_CHATID")
+DB_PATH = _env("DB_PATH", "recharge_ledger.db")
+LEDGER_XLSX_PATH = _env("LEDGER_XLSX_PATH", str(BASE_DIR / "recharge_ledger.xlsx"))
 
 
 def validate_credentials() -> None:
