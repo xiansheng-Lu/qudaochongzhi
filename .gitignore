@@ -19,6 +19,8 @@ user_map.json.tmp
 recharge_ledger.lock
 output/
 bot_run.log
+bot_verify_run*.log
+chat_target.json
 evidence/
 
 # IDE
@@ -28,3 +30,6 @@ evidence/
 # WorkBuddy 本地工作数据
 .workbuddy/
 .sheet-materials/
+
+# 本地群注册表（按实际群 ID 配置，首次从 group_registry.example.json 复制）
+group_registry.json

@@ -1,0 +1,25 @@
+{
+  "groups": [
+    {
+      "group_id": "ext_recharge_001",
+      "group_type": "external",
+      "enabled": true,
+      "purpose": "recharge_request",
+      "chat_title": "渠道充值需求群（客户端显示的会话标题）",
+      "allow_senders": [
+        "external_user_a",
+        "external_user_b"
+      ]
+    },
+    {
+      "group_id": "ops_recharge_publish",
+      "group_type": "internal",
+      "enabled": true,
+      "purpose": "publish_order",
+      "chat_title": "充值发布群（客户端显示的会话标题）",
+      "allow_senders": [
+        "ops_user_a"
+      ]
+    }
+  ]
+}

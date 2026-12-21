@@ -1,4 +1,6 @@
-wecom-aibot-sdk>=1.0.8
 tencentcloud-sdk-python-ocr>=3.1.213
 openpyxl>=3.1.2
 python-dotenv>=1.0.0
+# UI 通道（GATEWAY_TRANSPORT=ui）本地 OCR 依赖；仅模拟/其它通道可不装
+rapidocr-onnxruntime>=1.2.0
+Pillow>=10.0.0
