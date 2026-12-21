@@ -44,10 +44,12 @@ _META_COLUMNS = [
     ("entry_id", "条目编号"),
     ("created_at", "登记时间"),
     ("smartsheet_record_id", "在线记录号"),
+    ("workflow_status", "处理状态"),
 ]
 _ENTRY_ID_COL = 24
 _CREATED_AT_COL = 25
 _RECORD_ID_COL = 26
+_STATUS_COL = 27
 _MONEY_QUANT = Decimal("0.01")
 _BACKUP_KEEP = 50
 
@@ -211,7 +213,7 @@ def ensure_workbook() -> None:
 def _read_entries_from_ws(ws) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     for row_idx in range(3, ws.max_row + 1):
-        raw = [ws.cell(row=row_idx, column=col).value for col in range(1, _RECORD_ID_COL + 1)]
+        raw = [ws.cell(row=row_idx, column=col).value for col in range(1, _STATUS_COL + 1)]
         biz_raw = raw[:len(_BIZ_KEYS)]
         meta_raw = raw[len(_BIZ_KEYS):]
         if all(value in (None, "") for value in raw):
@@ -233,6 +235,7 @@ def _read_entries_from_ws(ws) -> list[dict[str, Any]]:
         entry["entry_id"] = _text(meta_raw[0]).strip()
         entry["created_at"] = _datetime_text(meta_raw[1])
         entry["smartsheet_record_id"] = _text(meta_raw[2]).strip()
+        entry["workflow_status"] = _text(meta_raw[3]).strip()
         entry["_row"] = row_idx
         entries.append(entry)
     return entries
@@ -294,7 +297,12 @@ def assign_entry_ids(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _write_meta_cells(ws, row_idx: int, entry: dict[str, Any]) -> None:
-    values = [entry.get("entry_id", ""), entry.get("created_at", ""), entry.get("smartsheet_record_id", "")]
+    values = [
+        entry.get("entry_id", ""),
+        entry.get("created_at", ""),
+        entry.get("smartsheet_record_id", ""),
+        entry.get("workflow_status", ""),
+    ]
     for offset, value in enumerate(values):
         cell = ws.cell(row=row_idx, column=_ENTRY_ID_COL + offset, value=value or None)
         cell.number_format = "@"
@@ -371,11 +379,35 @@ def update_entry(entry_id: str, changes: dict[str, Any]) -> dict[str, Any] | Non
             elif key == "smartsheet_record_id":
                 cell = ws.cell(row=target_row, column=_RECORD_ID_COL, value=str(value or "") or None)
                 cell.number_format = "@"
+            elif key == "workflow_status":
+                cell = ws.cell(row=target_row, column=_STATUS_COL, value=str(value or "") or None)
+                cell.number_format = "@"
         _save_wb(wb, backup=business_changed)
         for entry in _read_entries_from_ws(ws):
             if entry["entry_id"] == entry_id:
                 return _public(entry)
         return None
+
+
+def mark_status(entry_ids: list[str], status: str) -> list[str]:
+    """批量更新台账处理状态，返回已更新的条目编号。一次保存，写前自动备份。"""
+    targets = [str(value or "").strip() for value in entry_ids if str(value or "").strip()]
+    if not targets or not status:
+        return []
+    updated: list[str] = []
+    with _LOCK:
+        wb = _load_wb()
+        ws = wb[excel_exporter.LEDGER_SHEET_TITLE]
+        wanted = set(targets)
+        for row_idx in range(3, ws.max_row + 1):
+            current = _text(ws.cell(row=row_idx, column=_ENTRY_ID_COL).value).strip()
+            if current in wanted:
+                cell = ws.cell(row=row_idx, column=_STATUS_COL, value=status)
+                cell.number_format = "@"
+                updated.append(current)
+        if updated:
+            _save_wb(wb)
+    return updated
 
 
 # ========== 幂等查重 ==========
