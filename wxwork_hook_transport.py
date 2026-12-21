@@ -17,9 +17,11 @@
 - @ 机器人：at_list 是 userid 列表（实测 ["1688856937966107"]），content 里带「@显示名 」前缀
   （实测 "@陆文龙 测试"），归一化时去掉正文开头的 @ 前缀再交给业务；
 - 图片：msg_type=14，content 是对象（cdn_key/aes_key/size/img_type/md5/url 等），
-  图片本身要按 POST /api/cdn/vwork-image（带 cdn_key/aes_key/size/img_type/save_path）
-  下载到本地文件，异步落盘，成功返回不等于文件已写好；这里把下载参数编码成不透明的
-  url 引用（wecom-cdn:<base64url JSON>）随消息结构往下传，download_image 时再还原。
+  下载到本地文件是异步落盘，成功返回不等于文件已写好；这里把下载参数编码成不透明的
+  url 引用（wecom-cdn:<base64url JSON>）随消息结构往下传，download_image 时再还原：
+  - 企微来源（source_type=2）：POST /api/cdn/vwork-image（cdn_key/aes_key/size/img_type/save_path）；
+  - 个人微信来源（source_type=1，实测 2026-12-21 外部群样本：cdn_key 为空、带 url 与 auth_key）：
+    POST /api/cdn/vperson-file（url/auth_key/aes_key/size/save_path）。
 - 发图片：POST /api/message/image {"port", "user_id", "path"}，path 为本地文件路径。
 - 只处理群会话且必须在群注册表里登记；单聊（user_id 不带 R:）与未登记群的消息一律丢弃
   （工具会把该账号的全部会话都推送过来，包括私聊，务必在入口就筛掉）；
@@ -98,25 +100,71 @@ def _strip_leading_mentions(content: str, mention_count: int) -> str:
     return text
 
 
+def _match_leading_bot_name(content: str, bot_names: str) -> str | None:
+    """at_list 为空时按正文开头的「@机器人显示名」兜底识别 @ 机器人。
+
+    实测外部群里的个人微信成员 @ 机器人时，回调 at_list 为空，正文保留
+    「@陆文龙 正文」前缀；命中配置的显示名后返回去掉前缀的正文（可能为空串），
+    未命中返回 None。
+    """
+    names = [
+        item.strip()
+        for item in str(bot_names or "").replace("，", ",").replace("、", ",").split(",")
+        if item.strip()
+    ]
+    if not names or not content.startswith("@"):
+        return None
+    for name in names:
+        token = "@" + name
+        if not content.startswith(token):
+            continue
+        rest = content[len(token):]
+        if rest and not (rest[0].isspace() or rest[0] in "：:，,、"):
+            continue  # 例如机器人叫「陆文龙」，正文是「@陆文龙哥 …」不算 @ 机器人
+        return rest.lstrip(" \t\r\n：:，,、")
+    return None
+
+
 def _encode_image_ref(content: Any) -> dict[str, str] | None:
-    """图片消息 content 对象 → 统一消息图片项（url 承载下载参数，aeskey 单独传）。"""
+    """图片消息 content 对象 → 统一消息图片项（url 承载下载参数，aeskey 单独传）。
+
+    source_type=1 为个人微信来源（cdn_key 为空，带 url/auth_key，走 vperson-file）；
+    其它（source_type=2 企微来源）带 cdn_key，走 vwork-image。
+    """
     if not isinstance(content, dict):
         return None
     cdn_key = str(content.get("cdn_key") or "").strip()
     aes_key = str(content.get("aes_key") or "").strip()
     size = content.get("size")
     img_type = content.get("img_type")
-    if not cdn_key or not aes_key or size in (None, "") or img_type in (None, ""):
+    if not aes_key or size in (None, "") or img_type in (None, ""):
         return None
     try:
-        ref = {
-            "cdn_key": cdn_key,
+        source_type = int(content.get("source_type") or 0)
+    except (TypeError, ValueError):
+        source_type = 0
+    if not source_type:
+        source_type = 2 if cdn_key else 1
+    try:
+        ref: dict[str, Any] = {
+            "source_type": source_type,
             "size": int(size),
             "img_type": int(img_type),
             "md5": str(content.get("md5") or ""),
         }
     except (TypeError, ValueError):
         return None
+    if source_type == 1:
+        url = str(content.get("url") or "").strip()
+        auth_key = str(content.get("auth_key") or "").strip()
+        if not url or not auth_key:
+            return None
+        ref["url"] = url
+        ref["auth_key"] = auth_key
+    else:
+        if not cdn_key:
+            return None
+        ref["cdn_key"] = cdn_key
     token = base64.urlsafe_b64encode(
         json.dumps(ref, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     ).decode("ascii")
@@ -133,7 +181,12 @@ def decode_image_ref(url: str) -> dict[str, Any] | None:
         ref = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return None
-    if not isinstance(ref, dict) or not ref.get("cdn_key"):
+    if not isinstance(ref, dict):
+        return None
+    if int(ref.get("source_type") or 2) == 1:
+        if not ref.get("url") or not ref.get("auth_key"):
+            return None
+    elif not ref.get("cdn_key"):
         return None
     return ref
 
@@ -143,6 +196,7 @@ def normalize_hook_event(
     now: datetime | None = None,
     accept_self: bool = False,
     self_mention_prefix: str = "",
+    bot_names: str = "",
 ) -> dict[str, Any] | None:
     """Wecome 回调报文 → 项目统一消息结构；不需要处理的报文返回 None。
 
@@ -203,6 +257,12 @@ def normalize_hook_event(
                 mention_ids = [bot_id]
         elif mention_ids:
             content = _strip_leading_mentions(content, len(mention_ids))
+        else:
+            matched = _match_leading_bot_name(content, bot_names)
+            bot_id = str(payload.get("self_user_id") or "").strip()
+            if matched is not None and bot_id:
+                content = matched
+                mention_ids = [bot_id]
     else:
         image = _encode_image_ref(payload.get("content"))
         if image is None:
@@ -302,6 +362,7 @@ class WxWorkHookTransport(im_gateway.Transport):
         callback_path: str | None = None,
         accept_self: bool | None = None,
         self_mention_prefix: str | None = None,
+        bot_names: str | None = None,
     ) -> None:
         self.api_base = str(
             config.WECOM_HOOK_API_BASE if api_base is None else api_base
@@ -325,6 +386,9 @@ class WxWorkHookTransport(im_gateway.Transport):
         self.self_mention_prefix = str(
             config.WECOM_HOOK_SELF_MENTION_PREFIX
             if self_mention_prefix is None else self_mention_prefix
+        ).strip()
+        self.bot_names = str(
+            config.WECOM_HOOK_BOT_NAMES if bot_names is None else bot_names
         ).strip()
         self._gateway: im_gateway.ImGateway | None = None
         self._server: asyncio.AbstractServer | None = None
@@ -389,15 +453,19 @@ class WxWorkHookTransport(im_gateway.Transport):
                 payload,
                 accept_self=self.accept_self,
                 self_mention_prefix=self.self_mention_prefix,
+                bot_names=self.bot_names,
             )
             if message is None:
                 # 工具会把账号下所有会话（含私聊）都推过来：被丢弃的回调不落正文，避免私聊内容进日志。
                 # 只有已登记群里的、尚未支持的消息类型（如文件/语音）才按 INFO 记原文，方便补口径。
                 msg_type_raw = payload.get("msg_type") if isinstance(payload, dict) else None
                 try:
-                    unsupported = int(msg_type_raw or 0) not in (_MSG_TYPE_TEXT, _MSG_TYPE_IMAGE)
+                    msg_type_code = int(msg_type_raw or 0)
                 except (TypeError, ValueError):
-                    unsupported = False
+                    msg_type_code = 0
+                unsupported = msg_type_code not in (_MSG_TYPE_TEXT, _MSG_TYPE_IMAGE)
+                # 图片消息（如个微来源 source_type=1）未通过归一化时也打印原文，便于补口径
+                need_sample = unsupported or msg_type_code == _MSG_TYPE_IMAGE
                 in_group = (
                     isinstance(payload, dict)
                     and str(payload.get("user_id") or "").startswith(_GROUP_SESSION_PREFIX)
@@ -405,12 +473,12 @@ class WxWorkHookTransport(im_gateway.Transport):
                 if (
                     isinstance(payload, dict)
                     and payload.get("type") == _MSG_EVENT_TYPE
-                    and unsupported
+                    and need_sample
                     and in_group
                     and group_registry.get_group(str(payload.get("user_id") or "")[2:].strip()) is not None
                 ):
                     logger.info(
-                        "Hook 通道忽略未支持的消息类型: %s",
+                        "Hook 通道忽略未支持/未识别的消息类型: %s",
                         json.dumps(payload, ensure_ascii=False)[:2000],
                     )
                 else:
@@ -421,9 +489,15 @@ class WxWorkHookTransport(im_gateway.Transport):
             delivered = False
             if gateway is not None:
                 delivered = await gateway.emit_inbound(message)
+            if not message["mention_ids"] and message["content"].lstrip().startswith("@"):
+                logger.info(
+                    "Hook 通道未解析到 @ 列表，原始回调=%s",
+                    json.dumps(payload, ensure_ascii=False)[:3000],
+                )
             logger.info(
-                "Hook 通道入站 group=%s sender=%s msg_id=%s 投递=%s 内容=%s%s",
+                "Hook 通道入站 group=%s sender=%s msg_id=%s 投递=%s mention_ids=%s 内容=%s%s",
                 message["group_id"], message["sender_id"], message["msg_id"], delivered,
+                message["mention_ids"],
                 message["content"].replace("\n", " / ")[:160],
                 f" [图片 x{len(message['images'])}]" if message["images"] else "",
             )
@@ -482,7 +556,7 @@ class WxWorkHookTransport(im_gateway.Transport):
         logger.info("[Hook 通道发送图片] group=%s file=%s bytes=%d", target, path.name, len(data))
 
     async def download_image(self, url: str, aeskey: str | None = None) -> bytes:
-        """下载群消息里的图片：按引用里的 cdn_key/size/img_type 调 vwork-image 落盘后读回。"""
+        """下载群消息里的图片：企微来源调 vwork-image，个人微信来源调 vperson-file，异步落盘后读回。"""
         ref = decode_image_ref(url)
         if ref is None:
             raise LookupError(f"不是 Wecome 图片引用: {str(url)[:80]}")
@@ -492,17 +566,27 @@ class WxWorkHookTransport(im_gateway.Transport):
         _MEDIA_TEMP_DIR.mkdir(parents=True, exist_ok=True)
         target = _MEDIA_TEMP_DIR / f"recv_{uuid.uuid4().hex}.bin"
         expected = int(ref.get("size") or 0)
-        payload = {
-            "port": self.instance_port,
-            "cdn_key": str(ref["cdn_key"]),
-            "aes_key": key,
-            "size": expected,
-            "img_type": int(ref.get("img_type") or 0),
-            "save_path": str(target),
-        }
-        result = await asyncio.to_thread(
-            _post_json, f"{self.api_base}/api/cdn/vwork-image", payload
-        )
+        if int(ref.get("source_type") or 2) == 1:
+            endpoint = f"{self.api_base}/api/cdn/vperson-file"
+            payload = {
+                "port": self.instance_port,
+                "url": str(ref["url"]),
+                "auth_key": str(ref["auth_key"]),
+                "aes_key": key,
+                "size": expected,
+                "save_path": str(target),
+            }
+        else:
+            endpoint = f"{self.api_base}/api/cdn/vwork-image"
+            payload = {
+                "port": self.instance_port,
+                "cdn_key": str(ref["cdn_key"]),
+                "aes_key": key,
+                "size": expected,
+                "img_type": int(ref.get("img_type") or 0),
+                "save_path": str(target),
+            }
+        result = await asyncio.to_thread(_post_json, endpoint, payload)
         if not result.get("success"):
             raise RuntimeError(f"Wecome 下载图片失败: {result}")
         data = await asyncio.to_thread(_wait_downloaded, target)

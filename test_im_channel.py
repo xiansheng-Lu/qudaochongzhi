@@ -20,6 +20,7 @@ import group_registry
 import im_channel
 import main
 import rpa_adapter
+import user_store
 
 BOT_ID = "bot-account"
 EXT_GROUP = "ext-recharge-group"
@@ -551,6 +552,11 @@ class MainDispatchTest(unittest.TestCase):
         self.assertIn("渠道合作方：福建云赢", texts[1])
         self.assertEqual(self.channel.sent[1][0], OPS_GROUP)
         self.assertEqual(excel_store.list_entries()[0]["workflow_status"], "已发布")
+
+    def test_external_group_casual_text_does_not_register_name(self) -> None:
+        self._send(self._msg("你好", sender=EXT_SENDER, group=EXT_GROUP))
+        self.assertEqual(self.channel.sent, [])
+        self.assertEqual(user_store.get_user_name(EXT_SENDER), EXT_SENDER)
 
     def test_demand_in_publish_group_is_not_registered(self) -> None:
         self._send(self._msg(MSG_REGISTER, sender=OPS_SENDER, group=OPS_GROUP))

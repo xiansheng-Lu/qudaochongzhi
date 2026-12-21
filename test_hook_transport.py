@@ -28,6 +28,18 @@ IMAGE_CONTENT = {
 }
 
 
+PERSON_IMAGE_CONTENT = {
+    "aes_key": "e1f982c2866dbeab67f428c694195b7b",
+    "auth_key": "v1_7ade3f258fd1f711459bee81de5c1933ab048c93d1a5baca43ab60b646ec2eb5",
+    "cdn_key": "",
+    "img_type": 2,
+    "md5": "3add0b89b0ed12f6af5a9d0321186f01",
+    "size": 20482,
+    "source_type": 1,
+    "url": "https://imunion.weixin.qq.com/cgi-bin/mmae-bin/tpdownloadmedia?param=v1_demo",
+}
+
+
 def image_payload(**overrides):
     payload = text_payload(msg_id="1017314", msg_type=14, content=dict(IMAGE_CONTENT))
     payload.update(overrides)
@@ -140,6 +152,35 @@ class NormalizeTest(unittest.TestCase):
         self.assertEqual(message["sender_id"], "1688855836568540")
         self.assertEqual(message["group_id"], GROUP_ID)
 
+    def test_external_member_at_with_empty_at_list_matches_bot_name(self):
+        # 2026-12-21 实测样本：外部群个人微信成员 @陆文龙，at_list 为空，正文带 @显示名前缀
+        payload = text_payload(
+            msg_id="1017680",
+            at_list=[],
+            content="@陆文龙 【充值】\n充值账号ID：\n91071050 1000",
+            sender="7881299499352363",
+            is_self_msg=0,
+        )
+        message = normalize_hook_event(payload, bot_names="陆文龙")
+        self.assertIsNotNone(message)
+        self.assertEqual(message["mention_ids"], [SELF_USER])
+        self.assertEqual(message["content"], "【充值】\n充值账号ID：\n91071050 1000")
+
+    def test_bot_name_fallback_requires_configured_name_and_leading_at(self):
+        payload = text_payload(at_list=[], content="@张三 你好")
+        message = normalize_hook_event(payload, bot_names="陆文龙,小易")
+        self.assertEqual(message["mention_ids"], [])
+        self.assertEqual(message["content"], "@张三 你好")
+        # 没有配置显示名时不做文本兜底
+        payload = text_payload(at_list=[], content="@陆文龙 你好")
+        message = normalize_hook_event(payload)
+        self.assertEqual(message["mention_ids"], [])
+        # 显示名后紧跟其他字（@陆文龙哥）不算 @ 机器人；只 @ 不带正文则正文为空
+        self.assertEqual(normalize_hook_event(text_payload(content="@陆文龙哥 你好"), bot_names="陆文龙")["mention_ids"], [])
+        only_at = normalize_hook_event(text_payload(content="@陆文龙"), bot_names="陆文龙")
+        self.assertEqual(only_at["mention_ids"], [SELF_USER])
+        self.assertEqual(only_at["content"], "")
+
     def test_multiple_mentions_stripped_in_order(self):
         payload = text_payload(
             at_list=[SELF_USER, "1688855836568540"],
@@ -193,6 +234,27 @@ class NormalizeTest(unittest.TestCase):
         self.assertIsNone(hook_transport._encode_image_ref({"cdn_key": "k", "aes_key": "a", "size": "x", "img_type": 1}))
         self.assertIsNone(hook_transport.decode_image_ref("http://example.com/a.jpg"))
         self.assertIsNone(hook_transport.decode_image_ref("wecom-cdn:%%%"))
+
+    def test_person_image_message_normalized(self):
+        # 2026-12-21 实测样本：外部群个人微信成员发图，source_type=1、cdn_key 为空、带 url/auth_key
+        message = normalize_hook_event(image_payload(msg_id="1017694", content=dict(PERSON_IMAGE_CONTENT)))
+        self.assertIsNotNone(message)
+        self.assertEqual(len(message["images"]), 1)
+        image = message["images"][0]
+        self.assertTrue(image["url"].startswith("wecom-cdn:"))
+        self.assertEqual(image["aeskey"], PERSON_IMAGE_CONTENT["aes_key"])
+        ref = hook_transport.decode_image_ref(image["url"])
+        self.assertEqual(ref["source_type"], 1)
+        self.assertEqual(ref["url"], PERSON_IMAGE_CONTENT["url"])
+        self.assertEqual(ref["auth_key"], PERSON_IMAGE_CONTENT["auth_key"])
+        self.assertEqual(ref["size"], 20482)
+        self.assertNotIn("cdn_key", ref)
+        # 个微来源缺少 url/auth_key 时忽略
+        for key in ("url", "auth_key"):
+            broken = dict(PERSON_IMAGE_CONTENT)
+            broken[key] = ""
+            self.assertIsNone(normalize_hook_event(image_payload(content=broken)))
+        self.assertIsNone(hook_transport.decode_image_ref("wecom-cdn:" + "e30"))  # 空 JSON 对象
 
     def test_missing_msg_id_ignored(self):
         self.assertIsNone(normalize_hook_event(text_payload(msg_id="")))
@@ -306,6 +368,31 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["size"], 150130)
         self.assertEqual(payload["img_type"], 1)
         self.assertTrue(payload["save_path"].endswith(".bin"))
+
+    async def test_download_person_image_calls_vperson_file_and_reads_file(self):
+        ref = hook_transport._encode_image_ref(PERSON_IMAGE_CONTENT)
+        raw = b"\xff\xd8\xff\xe0fake-person-jpeg"
+        calls = []
+
+        def fake_post(url, payload, timeout=10.0):
+            calls.append((url, payload))
+            from pathlib import Path
+            Path(payload["save_path"]).write_bytes(raw)
+            return {"success": True}
+
+        with mock.patch.object(hook_transport, "_post_json", side_effect=fake_post):
+            data = await self.transport.download_image(ref["url"], ref["aeskey"])
+        self.assertEqual(data, raw)
+        self.assertEqual(len(calls), 1)
+        url, payload = calls[0]
+        self.assertEqual(url, "http://127.0.0.1:8888/api/cdn/vperson-file")
+        self.assertEqual(payload["port"], 1273)
+        self.assertEqual(payload["url"], PERSON_IMAGE_CONTENT["url"])
+        self.assertEqual(payload["auth_key"], PERSON_IMAGE_CONTENT["auth_key"])
+        self.assertEqual(payload["aes_key"], PERSON_IMAGE_CONTENT["aes_key"])
+        self.assertEqual(payload["size"], 20482)
+        self.assertTrue(payload["save_path"].endswith(".bin"))
+        self.assertNotIn("cdn_key", payload)
 
     async def test_download_image_rejects_bad_ref_and_missing_key(self):
         with self.assertRaises(LookupError):

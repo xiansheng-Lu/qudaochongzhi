@@ -662,7 +662,14 @@ async def _process_recharge_group(msg: dict[str, Any]) -> None:
             )
         return
     if text and not _is_user_mapped(sender_id):
-        await _try_register_name(msg, sender_id, text)
+        # 外部充值需求群里的客户闲聊不应被登记成姓名；仅保留内部群的历史姓名登记行为
+        group = group_registry.get_group(msg["group_id"]) or {}
+        if group.get("group_type") == group_registry.GROUP_TYPE_INTERNAL:
+            await _try_register_name(msg, sender_id, text)
+        else:
+            logger.debug(
+                "外部群非模板文本已忽略 group_id=%s sender_id=%s", msg["group_id"], sender_id
+            )
 
 
 async def _process_publish_group(msg: dict[str, Any]) -> None:

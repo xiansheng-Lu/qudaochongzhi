@@ -88,6 +88,10 @@ WECOM_HOOK_ACCEPT_SELF = _env_bool("WECOM_HOOK_ACCEPT_SELF", False)
 # 试用期单账号模拟 @ 的开头文字（如填「小易」，自己发「小易 账户ID：…」即视同 @ 了机器人）。
 # 正式使用独立小号时留空，靠真实的 @ 列表判定。
 WECOM_HOOK_SELF_MENTION_PREFIX = _env("WECOM_HOOK_SELF_MENTION_PREFIX")
+# 机器人账号在企微里的显示名（逗号分隔，如「小易」）。实测外部成员（个人微信）在外部群
+# @ 机器人时回调 at_list 为空、只在正文里留下「@显示名 」前缀，此时按正文开头匹配该显示名
+# 视同 @ 机器人并剥离前缀；不填则不做文本兜底匹配。
+WECOM_HOOK_BOT_NAMES = _env("WECOM_HOOK_BOT_NAMES")
 
 # 腾讯云 OCR 凭证（通用文字识别：识别打款截图与回执截图）
 TENCENT_OCR_ENABLED = _env_bool("TENCENT_OCR_ENABLED")
