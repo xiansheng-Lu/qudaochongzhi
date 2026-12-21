@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""高可用改造验收测试：走完整消息处理链路（临时库/临时 Excel，不碰在用台账）。"""
+"""业务链路验收测试：走自研 IM 通道完整消息分发与处理链路（临时库/临时 Excel，不碰在用台账）。"""
 import asyncio
 import io
 import json
@@ -15,7 +15,14 @@ os.environ["LOG_TO_FILE"] = "false"
 import config
 import excel_exporter
 import excel_store
+import im_channel
 import main
+
+BOT_ID = "bot-account"
+EXT_GROUP = "ext-recharge-group"
+EXT_SENDER = "ext-sender-1"
+OPS_GROUP = "ops-publish-group"
+OPS_SENDER = "ops-sender-1"
 
 
 MSG_FULL = """渠道合作方：福建云赢
@@ -39,36 +46,22 @@ MSG_NO_SCREENSHOT = """渠道合作方：福建云赢
 对内政策：0.5%
 备注：验收-缺截图"""
 
-MSGS = {
-    "86389816": MSG_FULL,
-    "91431017": """渠道合作方：云赢内循环
-客户名称：一盏灯
-投放平台：ADQ
-充值账号ID：91431017
-充值金额：19800
-对客政策：内循对私8.5%
-对内政策：3.5%
-备注：验收-第二账户""",
-}
 
-
-class _FakeClient:
+class _FakeChannel(im_channel.IMChannel):
     def __init__(self) -> None:
         self.replies: list[str] = []
 
-    async def reply(self, frame, body) -> None:
-        self.replies.append(body["markdown"]["content"])
+    async def on_message(self, handler) -> None:
+        self.handler = handler
 
+    async def send_text(self, group_id, text, mention_ids=None) -> None:
+        self.replies.append(text)
 
-def _frame(text: str) -> dict:
-    return {
-        "body": {
-            "from": {"userid": "wouqikCAAAEKbvfDx3sWwkvuHumxTMog"},
-            "chatid": "acceptance-chat",
-            "chattype": "group",
-            "text": {"content": text},
-        }
-    }
+    async def send_image(self, group_id, image_path) -> None:
+        return None
+
+    async def download_image(self, url, aeskey=None) -> bytes:
+        return b"fake-image"
 
 
 class HaAcceptanceTest(unittest.TestCase):
@@ -76,58 +69,111 @@ class HaAcceptanceTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self._orig_xlsx = config.LEDGER_XLSX_PATH
         self._orig_webhook = config.SMARTSHEET_WEBHOOK_URL
-        self._orig_client = main._client
+        self._orig_registry = config.GROUP_REGISTRY_PATH
+        self._orig_bot_id = config.RPA_BOT_ACCOUNT_ID
+        self._orig_publish_group = config.RPA_PUBLISH_GROUP_ID
+        self._orig_channel = main._channel
         self._orig_sheet_dirty = main._smartsheet_dirty
+        self._orig_seen = main._seen_msg_ids.copy()
+        main._seen_msg_ids.clear()
         config.LEDGER_XLSX_PATH = os.path.join(self._tmp.name, "acceptance.xlsx")
         # 验收测试只碰临时台账，禁止把测试行推到真实在线台账
         config.SMARTSHEET_WEBHOOK_URL = ""
+        config.RPA_BOT_ACCOUNT_ID = BOT_ID
+        config.RPA_PUBLISH_GROUP_ID = ""
+        registry_path = os.path.join(self._tmp.name, "groups.json")
+        Path(registry_path).write_text(
+            json.dumps(
+                {
+                    "groups": [
+                        {
+                            "group_id": EXT_GROUP,
+                            "group_type": "external",
+                            "enabled": True,
+                            "purpose": "recharge_request",
+                            "allow_senders": [EXT_SENDER],
+                        },
+                        {
+                            "group_id": OPS_GROUP,
+                            "group_type": "internal",
+                            "enabled": True,
+                            "purpose": "publish_order",
+                            "allow_senders": [OPS_SENDER],
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        config.GROUP_REGISTRY_PATH = registry_path
         excel_store.ensure_workbook()
         seed = Path(__file__).parent / "output" / "customer_seed.json"
         for record in json.loads(seed.read_text(encoding="utf-8")):
             excel_store.upsert_customer_account(
                 record["account_id"], record["customer_name"], record["entity_name"], source="种子"
             )
-        self.client = _FakeClient()
-        main._client = self.client
+        self.channel = _FakeChannel()
+        main._channel = self.channel
+        self._seq = 0
 
     def tearDown(self) -> None:
         config.LEDGER_XLSX_PATH = self._orig_xlsx
         config.SMARTSHEET_WEBHOOK_URL = self._orig_webhook
-        main._client = self._orig_client
+        config.GROUP_REGISTRY_PATH = self._orig_registry
+        config.RPA_BOT_ACCOUNT_ID = self._orig_bot_id
+        config.RPA_PUBLISH_GROUP_ID = self._orig_publish_group
+        main._channel = self._orig_channel
         main._smartsheet_dirty = self._orig_sheet_dirty
+        main._seen_msg_ids.clear()
+        main._seen_msg_ids.update(self._orig_seen)
         self._tmp.cleanup()
 
-    def _send(self, text: str) -> None:
-        asyncio.run(main.handle_text_message(_frame(text)))
+    def _msg(
+        self,
+        text: str,
+        sender: str = EXT_SENDER,
+        group: str = EXT_GROUP,
+        images: list[dict] | None = None,
+    ) -> dict:
+        self._seq += 1
+        return im_channel.normalize_message({
+            "channel": "wecom-rpa",
+            "group_id": group,
+            "group_type": "external" if group == EXT_GROUP else "internal",
+            "sender_id": sender,
+            "sender_name": "测试对接人",
+            "mention_ids": [BOT_ID],
+            "msg_id": f"acceptance-msg-{self._seq}",
+            "content": text,
+            "images": images or [],
+            "timestamp": "2026-12-17 16:00:00",
+        })
+
+    def _send(self, text: str, **kwargs) -> None:
+        asyncio.run(main.handle_im_message(self._msg(text, **kwargs)))
 
     def _count(self) -> int:
         return len(excel_store.list_entries())
 
-    def _send_with_images(self, text: str, image_texts: list[str]) -> None:
+    def _send_with_images(self, text: str, image_texts: list[str], **kwargs) -> None:
         original_images = main._image_texts
 
-        async def fake_images(client, frame, image_infos):
+        async def fake_images(msg, image_infos):
             return image_texts
 
         main._image_texts = fake_images
         try:
-            asyncio.run(main.handle_text_message(
-                _frame(text),
-                {
-                    "userid": "wouqikCAAAEKbvfDx3sWwkvuHumxTMog",
-                    "chatid": "acceptance-chat",
-                    "chattype": "group",
-                    "content": text,
-                    "image_infos": [{"url": "fake"}],
-                },
+            asyncio.run(main.handle_im_message(
+                self._msg(text, images=[{"url": "fake", "aeskey": ""}], **kwargs)
             ))
         finally:
             main._image_texts = original_images
 
     def test_a_register_dedup_and_override(self) -> None:
-        # 1. 正常登记
+        # 1. 外部需求群正常登记
         self._send(MSG_FULL)
-        reply = self.client.replies[-1]
+        reply = self.channel.replies[-1]
         self.assertEqual(reply, "已登记台账")
         self.assertNotIn("应充值", reply)
         self.assertNotIn("LD-", reply)
@@ -136,23 +182,60 @@ class HaAcceptanceTest(unittest.TestCase):
         entry_id = excel_store.list_entries()[0]["entry_id"]
         # 2. 10 分钟内重发同内容：幂等命中，不重复登记
         self._send(MSG_FULL)
-        reply = self.client.replies[-1]
+        reply = self.channel.replies[-1]
         self.assertIn("已于 10 分钟内登记过", reply)
         self.assertIn(entry_id, reply)
         self.assertIn("未重复登记", reply)
         self.assertEqual(self._count(), 1)
         # 3. 加「确认新单」显式再登记一单
         self._send(MSG_FULL + "\n确认新单")
-        reply = self.client.replies[-1]
+        reply = self.channel.replies[-1]
         self.assertTrue(reply.startswith("已登记"))
         self.assertEqual(self._count(), 2)
 
     def test_b_blocked_when_receipt_declared_without_screenshot(self) -> None:
-        self._send(MSG_NO_SCREENSHOT)
-        reply = self.client.replies[-1]
+        # 声明收款金额但没截图：模板先挂起等截图，窗口结束仍没有才回复暂不登记
+        orig_first = main._IMAGE_COLLECT_FIRST_WAIT
+        orig_quiet = main._IMAGE_COLLECT_QUIET_GAP
+        main._IMAGE_COLLECT_FIRST_WAIT = 0.05
+        main._IMAGE_COLLECT_QUIET_GAP = 0.05
+        try:
+            asyncio.run(self._send_and_wait_reply(MSG_NO_SCREENSHOT))
+        finally:
+            main._IMAGE_COLLECT_FIRST_WAIT = orig_first
+            main._IMAGE_COLLECT_QUIET_GAP = orig_quiet
+        reply = self.channel.replies[-1]
         self.assertIn("暂不登记", reply)
         self.assertIn("声明了收款金额但未提供打款截图", reply)
         self.assertEqual(self._count(), 0)
+
+    async def _send_and_wait_reply(self, text: str, **kwargs) -> None:
+        before = len(self.channel.replies)
+        await main.handle_im_message(self._msg(text, **kwargs))
+        for _ in range(100):
+            if len(self.channel.replies) > before:
+                return
+            await asyncio.sleep(0.02)
+        raise AssertionError("等待机器人回复超时")
+
+    def test_b2_image_without_mention_reaches_group_handler(self) -> None:
+        # 企微图片消息本身不带 @：不带 @ 也要进入群用途处理（需求群提示、发布群核验回执）
+        self._seq += 1
+        msg = im_channel.normalize_message({
+            "channel": "wecom-hook",
+            "group_id": EXT_GROUP,
+            "group_type": "external",
+            "sender_id": EXT_SENDER,
+            "sender_name": "测试对接人",
+            "mention_ids": [],
+            "msg_id": f"acceptance-img-{self._seq}",
+            "content": "",
+            "images": [{"url": "wecom-cdn:ref", "aeskey": "k"}],
+            "timestamp": "2026-12-18 17:30:00",
+        })
+        asyncio.run(main.handle_im_message(msg))
+        reply = self.channel.replies[-1]
+        self.assertIn("仅收到图片", reply)
 
     def test_c_excel_busy_queues_and_auto_flushes(self) -> None:
         original_save = excel_store._save_wb
@@ -165,14 +248,14 @@ class HaAcceptanceTest(unittest.TestCase):
             self._send(MSG_FULL)
         finally:
             excel_store._save_wb = original_save
-        reply = self.client.replies[-1]
+        reply = self.channel.replies[-1]
         self.assertIn("已登记台账", reply)
         self.assertIn("暂被占用", reply)
         self.assertIn("自动补写", reply)
         # 文件被占用期间先排队，尚未落进台账
         self.assertTrue(excel_store.has_pending())
         self.assertEqual(self._count(), 0)
-        # 看门狗补写路径：Excel 释放后写入台账、清空队列，且只分配一个条目编号
+        # 后台补写路径：Excel 释放后写入台账、清空队列，且只分配一个条目编号
         flushed = excel_store.flush_pending()
         self.assertEqual(len(flushed), 1)
         self.assertTrue(flushed[0]["entry_id"].startswith("LD-"))
@@ -181,20 +264,20 @@ class HaAcceptanceTest(unittest.TestCase):
 
     def test_d_process_timeout_replies(self) -> None:
         original_timeout = main._PROCESS_TIMEOUT
-        original_process = main._process_text_message
+        original_route = main._route_message
 
-        async def slow(client, frame, override_info):
+        async def slow(msg, group):
             await asyncio.sleep(5)
 
         main._PROCESS_TIMEOUT = 0.2
-        main._process_text_message = slow
+        main._route_message = slow
         try:
             self._send(MSG_FULL)
         finally:
             main._PROCESS_TIMEOUT = original_timeout
-            main._process_text_message = original_process
-        self.assertEqual(len(self.client.replies), 1)
-        self.assertIn("处理超时，请重新发送该充值需求。", self.client.replies[0])
+            main._route_message = original_route
+        self.assertEqual(len(self.channel.replies), 1)
+        self.assertIn("处理超时，请重新发送该充值需求。", self.channel.replies[0])
 
     def test_f_shared_payment_merges_received_cells(self) -> None:
         msg = """【充值】
@@ -253,8 +336,8 @@ gdt-k-33-123456-86389816-215699540678-94
 服务商转账(转出)
 支出
 10,000.00"""
-        self._send_with_images("小易", [receipt])
-        reply = self.client.replies[-1]
+        self._send_with_images("小易", [receipt], sender=OPS_SENDER, group=OPS_GROUP)
+        reply = self.channel.replies[-1]
         lines = reply.splitlines()
         self.assertEqual(lines[0], "核验金额、账户无误")
         self.assertEqual(len(lines), 2)
@@ -266,6 +349,8 @@ gdt-k-33-123456-86389816-215699540678-94
         mapping = excel_store.get_customer_account("86389816")
         self.assertEqual(mapping["entity_name"], "云南翡翠王朝网络科技有限公司")
         self.assertEqual(mapping["customer_name"], "翡翠王朝")
+        # 回执核验通过后标记已复核
+        self.assertEqual(excel_store.list_entries()[0]["workflow_status"], "已复核")
 
     def test_i_receipt_without_ledger_entity_is_not_confirmed(self) -> None:
         msg = """渠道合作方：福建云赢
@@ -276,7 +361,7 @@ gdt-k-33-123456-86389816-215699540678-94
 对内政策：0.5%
 备注：新账户未登记主体验证"""
         self._send(msg)
-        reply = self.client.replies[-1]
+        reply = self.channel.replies[-1]
         self.assertIn("已登记台账", reply)
         self.assertIn("77777777 未在客户映射中登记", reply)
         entry = excel_store.list_entries()[0]
@@ -290,8 +375,8 @@ gdt-k-33-123456-77777777-215699540678-94
 服务商转账(转出)
 支出
 5,000.00"""
-        self._send_with_images("小易", [receipt])
-        reply = self.client.replies[-1]
+        self._send_with_images("小易", [receipt], sender=OPS_SENDER, group=OPS_GROUP)
+        reply = self.channel.replies[-1]
         self.assertIn("回执核验有差异", reply)
         self.assertIn("未登记主体名称，无法核对客户主体", reply)
         self.assertNotIn("核验金额、账户无误", reply)
@@ -334,8 +419,8 @@ gdt-k-33-123456-86389816-215699540678-94
 服务商转账(转出)
 支出
 10,000.00"""
-        self._send_with_images("小易", [receipt])
-        reply = self.client.replies[-1]
+        self._send_with_images("小易", [receipt], sender=OPS_SENDER, group=OPS_GROUP)
+        reply = self.channel.replies[-1]
         self.assertIn("回执核验有差异", reply)
         self.assertIn("客户主体「福建云赢科技有限公司」与台账主体「云南翡翠王朝网络科技有限公司」不一致", reply)
         self.assertNotIn("核验金额、账户无误", reply)
