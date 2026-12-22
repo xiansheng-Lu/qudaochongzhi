@@ -622,6 +622,92 @@ gdt-k-33-83518817-91431017-215699096353-68
         dash = recharge_request.parse_requests(msg.replace("2026/11/1", "2026-11-01"))[0]
         self.assertEqual(dash.order_date, "2026-11-01")
 
+    def test_natural_qianchuan_message_parsed(self) -> None:
+        msg = "知予慕禾\n千川账户ID：1883278207191067\n充值20,000.00币"
+        requests = recharge_request.parse_requests(msg)
+        self.assertEqual(len(requests), 1)
+        request = requests[0]
+        self.assertEqual(request.customer_name, "知予慕禾")
+        self.assertEqual(request.platform, "千川")
+        self.assertEqual(request.account_id, "1883278207191067")
+        self.assertEqual(request.recharge_amount, Decimal("20000.00"))
+        self.assertTrue(request.natural_format)
+        blocked, warnings = recharge_request.validate_requests(
+            requests, recharge_request.PaymentSummary()
+        )
+        self.assertFalse(blocked)
+        self.assertEqual(warnings, [])
+        entry = recharge_request.to_ledger_entry(request, recharge_request.PaymentSummary())
+        self.assertEqual(entry.platform, "千川")
+        self.assertEqual(entry.customer_name, "知予慕禾")
+        self.assertEqual(entry.customer_policy, "待确认")
+        self.assertEqual(entry.ticket_no, "渠道")
+
+    def test_natural_adq_message_parsed(self) -> None:
+        msg = "客户：知予慕禾\nADQ账户ID：1234567890\n充值 5,000币"
+        requests = recharge_request.parse_requests(msg)
+        self.assertEqual(len(requests), 1)
+        request = requests[0]
+        self.assertEqual(request.customer_name, "知予慕禾")
+        self.assertEqual(request.platform, "ADQ")
+        self.assertEqual(request.account_id, "1234567890")
+        self.assertEqual(request.recharge_amount, Decimal("5000.00"))
+        self.assertTrue(request.natural_format)
+
+    def test_natural_mixed_platform_accounts_parsed(self) -> None:
+        msg = (
+            "知予慕禾\n"
+            "千川账户ID：1883278207191067\n充值20,000.00币\n"
+            "ADQ账户ID：1234567890\n充值10,000币"
+        )
+        requests = recharge_request.parse_requests(msg)
+        self.assertEqual(len(requests), 2)
+        self.assertEqual([r.platform for r in requests], ["千川", "ADQ"])
+        self.assertEqual(
+            [r.account_id for r in requests],
+            ["1883278207191067", "1234567890"],
+        )
+        self.assertEqual(
+            [r.recharge_amount for r in requests],
+            [Decimal("20000.00"), Decimal("10000.00")],
+        )
+        self.assertEqual([r.customer_name for r in requests], ["知予慕禾", "知予慕禾"])
+        blocked, _warnings = recharge_request.validate_requests(
+            requests, recharge_request.PaymentSummary()
+        )
+        self.assertFalse(blocked)
+
+    def test_natural_multi_account_single_amount_blocked(self) -> None:
+        msg = "知予慕禾\n千川账户ID：1883278207191067\nADQ账户ID：1234567890\n充值30,000币"
+        requests = recharge_request.parse_requests(msg)
+        self.assertEqual(len(requests), 2)
+        self.assertEqual([r.recharge_amount for r in requests], [None, None])
+        blocked, warnings = recharge_request.validate_requests(
+            requests, recharge_request.PaymentSummary()
+        )
+        self.assertTrue(blocked)
+        self.assertIn("缺少充值金额", warnings)
+        self.assertIn("多个账户仅提供了一个充值金额，请分别写明每个账户的充值金额", warnings)
+
+    def test_bank_transfer_receipt_parsed(self) -> None:
+        text = """转账记录查询
+转给陈双金
+- ¥ 20,000.00
+收款账户 6226 0808 9040 0192
+收款银行 招商银行
+付款账户 6214 **** **** 8427
+转账附言 转账
+转账渠道 手机银行
+转账方式 电子银行转账
+转账完成
+2026-12-21 09:16:15"""
+        self.assertTrue(image_fields.is_payment_screenshot(text))
+        fields = image_fields.parse_payment_text(text)
+        self.assertEqual(fields["received_amount"], "20000.00")
+        self.assertEqual(fields["received_at"], "2026-12-21 09:16:15")
+        self.assertEqual(fields["paying_entity"], "陈双金")
+        self.assertIsNone(fields["payer"])
+
     def test_smartsheet_values_mapping_and_format(self) -> None:
         entry = {
             "entry_id": "LD-20261216-099",

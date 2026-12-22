@@ -28,6 +28,8 @@ _DEDUP_OVERRIDE_KEYWORD = "确认新单"
 _IMAGE_COLLECT_FIRST_WAIT = 30.0
 _IMAGE_COLLECT_QUIET_GAP = 3.0
 _IMAGE_COLLECT_HARD_CAP = 45.0
+# 自然写法（未声明收款金额，如「知予慕禾 / 千川账户ID：xxx / 充值20000币」）同样使用上述窗口：
+# 客户通常紧接着发打款截图（实测可能超过 10 秒）；没发截图则到点按无截图登记。
 # (group_id, sender_id) -> {"msg", "sender_id", "text", "images", "wake", "task"}
 _pending_recharge: dict[tuple[str, str], dict[str, Any]] = {}
 
@@ -188,16 +190,28 @@ async def _try_register_name(msg: dict[str, Any], userid: str, text: str) -> Non
 
 
 def _needs_image_collection(requests: list[Any]) -> bool:
-    """声明了收款金额的模板必须有打款截图才能登记，需等待后续图片消息。"""
-    declared = requests[0].declared_received if requests else None
-    return bool(declared and declared > 0)
+    """声明了收款金额的模板必须有打款截图才能登记，需等待后续图片消息。
+
+    自然写法的需求通常不带收款金额，客户会在文字后紧跟着发打款截图，因此也进入等图窗口；
+    模板显式写了收款金额 0，或属于垫款/备款需求时不等待。
+    """
+    if not requests:
+        return False
+    declared = requests[0].declared_received
+    if declared is not None:
+        return bool(declared > 0)
+    natural = any(getattr(request, "natural_format", False) for request in requests)
+    if not natural:
+        return False
+    return not any(recharge_request.is_advance_request(request) for request in requests)
 
 
 async def _collect_recharge_images(key: tuple[str, str], pending: dict[str, Any]) -> None:
     """等同一发送者补发打款截图，窗口结束后用已收集的图片一起登记。"""
+    quiet_gap = float(pending.get("quiet_gap", _IMAGE_COLLECT_QUIET_GAP))
     started = time.monotonic()
-    hard_deadline = started + _IMAGE_COLLECT_HARD_CAP
-    deadline = started + _IMAGE_COLLECT_FIRST_WAIT
+    hard_deadline = started + float(pending.get("hard_cap", _IMAGE_COLLECT_HARD_CAP))
+    deadline = started + float(pending.get("first_wait", _IMAGE_COLLECT_FIRST_WAIT))
     seen = 0
     try:
         while True:
@@ -205,7 +219,7 @@ async def _collect_recharge_images(key: tuple[str, str], pending: dict[str, Any]
             now = time.monotonic()
             if count > seen:
                 seen = count
-                deadline = min(now + _IMAGE_COLLECT_QUIET_GAP, hard_deadline)
+                deadline = min(now + quiet_gap, hard_deadline)
             if now >= deadline:
                 break
             pending["wake"].clear()
@@ -241,6 +255,9 @@ def _defer_recharge_with_images(
         "images": [],
         "wake": asyncio.Event(),
         "task": None,
+        "first_wait": _IMAGE_COLLECT_FIRST_WAIT,
+        "hard_cap": _IMAGE_COLLECT_HARD_CAP,
+        "quiet_gap": _IMAGE_COLLECT_QUIET_GAP,
     }
     _pending_recharge[key] = pending
     pending["task"] = asyncio.create_task(_collect_recharge_images(key, pending))
@@ -281,12 +298,14 @@ async def _process_recharge_group(msg: dict[str, Any]) -> None:
         if text:
             await common._reply_text(
                 msg,
-                "未识别到充值需求，请按固定模板重发：下单日期、投放平台、渠道合作方、客户名称、充值账号ID、对客政策、充值金额、对内政策；字段缺失时不猜测。",
+                "未识别到充值需求，请按以下任一格式重发并 @机器人：\n"
+                "① 模板：客户名称、投放平台、充值账号ID、充值金额、对客政策（如「客户名称：一盏灯 / 投放平台：ADQ / 充值账号ID：91071050 / 充值金额：1085 / 对客政策：8.5%」）；\n"
+                "② 简写：第一行客户名称，下面写「千川账户ID：xxx」或「ADQ账户ID：xxx」，再写「充值20000币」。",
             )
         else:
             await common._reply_text(
                 msg,
-                "仅收到图片，未识别到文字充值需求。请用文字按固定模板写明充值需求后 @机器人 发送，"
+                "仅收到图片，未识别到文字充值需求。请先用文字写明充值需求（模板或简写：客户名称、千川/ADQ账户ID、充值金额）并 @机器人，"
                 "打款截图紧跟在该条需求文字之后发送（30 秒内）。",
             )
         return

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from ledger import excel_store
@@ -23,7 +23,7 @@ from recharge import recharge_detector
 _LABELS: dict[str, tuple[str, ...]] = {
     "order_date": ("下单日期",),
     "channel_port": ("渠道合作方", "渠道端口", "端口", "渠道"),
-    "customer_name": ("客户名称", "客户主体"),
+    "customer_name": ("客户名称", "客户主体", "客户"),
     "entity_name": ("充值主体", "主体名称", "客户名称（主体）"),
     "received_amount": ("收款金额", "到款金额"),
     "cash_amount": ("下单金额", "已打款", "打款金额"),
@@ -38,10 +38,97 @@ _LABELS: dict[str, tuple[str, ...]] = {
     "remark": ("备注",),
 }
 
-_ACCOUNT_LABEL = r"充值账号ID|充值ID|账户ID|账户号|充值账号"
+_ACCOUNT_LABEL_WORDS = (
+    r"充值账号ID|充值ID|账户ID|账户号|充值账号|账号ID|广告账户ID|广告账户|千川\s*ID|ADQ\s*ID"
+)
+# 行首账户标签：允许平台前缀（千川账户ID / ADQ账户ID / 腾讯广告账户ID 等）
+_ACCOUNT_LINE = re.compile(
+    rf"^\s*(?P<prefix>[\u4e00-\u9fa5A-Za-z]{{0,10}})?\s*(?P<label>{_ACCOUNT_LABEL_WORDS})\s*[：:]?\s*(?P<tail>.*)$",
+    re.IGNORECASE,
+)
 _ACCOUNT_PAIR = re.compile(r"(?<!\d)(\d{5,20})\s+([0-9][0-9,]*(?:\.\d+)?)")
 _ACCOUNT_SINGLE = re.compile(r"(?<!\d)(\d{5,20})(?!\d)")
 _LABEL_LINE = re.compile(r"^\s*[^：:\n]{1,14}\s*[：:]")
+
+_NUMBER_PATTERN = r"\d{1,3}(?:[,，]\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+# 自然写法金额行：充值20,000.00币 / 充值：20000 / 充2万币 / 20,000币
+_NATURAL_AMOUNT_LINE = re.compile(
+    rf"^\s*(?:充值|加款|充钱|充|加)\s*[：:]?\s*[¥￥]?\s*(?P<num>{_NUMBER_PATTERN})\s*"
+    rf"(?P<unit>万|w|W|千|k|K)?\s*(?P<suffix>币|元|块|块钱)?\s*$"
+)
+_BARE_COIN_AMOUNT_LINE = re.compile(
+    rf"^\s*[¥￥]?\s*(?P<num>{_NUMBER_PATTERN})\s*(?P<unit>万|w|W|千|k|K)?\s*币\s*$"
+)
+# 行内自然写法（账户ID 与「充值20000币」写在同一行时）
+_NATURAL_AMOUNT_INLINE = re.compile(
+    rf"(?:充值|加款|充钱|充|加)\s*[：:]?\s*[¥￥]?\s*(?P<num>{_NUMBER_PATTERN})\s*"
+    rf"(?P<unit>万|w|W|千|k|K)?\s*(?P<suffix>币|元|块|块钱)?"
+)
+
+
+def _platform_from_account_label(text: str) -> str:
+    """从账户标签前缀识别平台：千川系 → 千川，腾讯系 → ADQ。"""
+    cleaned = re.sub(r"\s+", "", text or "").upper()
+    if "千川" in cleaned:
+        return "千川"
+    if "ADQ" in cleaned or "AQD" in cleaned or "腾讯广告" in cleaned or "广点通" in cleaned:
+        return "ADQ"
+    return ""
+
+
+def _amount_from_natural_match(match: re.Match | None) -> Decimal | None:
+    if match is None:
+        return None
+    raw = (match.group("num") or "").replace(",", "").replace("，", "")
+    try:
+        value = Decimal(raw)
+    except InvalidOperation:
+        return None
+    unit = (match.group("unit") or "").lower()
+    if unit in ("万", "w"):
+        value *= Decimal("10000")
+    elif unit in ("千", "k"):
+        value *= Decimal("1000")
+    if value <= 0:
+        return None
+    return round_money(value)
+
+
+def _natural_amount_line(line: str) -> Decimal | None:
+    """识别自然写法充值金额行（如「充值20,000.00币」）；普通标签行不在此处理。"""
+    text = re.sub(r"@\S+", "", line or "").strip().strip("。.，,；; ")
+    if not text:
+        return None
+    match = _NATURAL_AMOUNT_LINE.match(text) or _BARE_COIN_AMOUNT_LINE.match(text)
+    if match is not None:
+        return _amount_from_natural_match(match)
+    if _LABEL_LINE.match(text):
+        return None
+    return _amount_from_natural_match(_NATURAL_AMOUNT_INLINE.search(text))
+
+
+def _natural_customer_name(block: str) -> str:
+    """自然写法：首行没有标签的短文本视为客户名称（如「知予慕禾」）。"""
+    for raw_line in block.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if _ACCOUNT_LINE.match(line) or _natural_amount_line(line) or _LABEL_LINE.match(line):
+            return ""
+        cleaned = re.sub(r"@\S+", "", line).strip().strip("：:，,。 ")
+        if not cleaned:
+            continue
+        if (
+            2 <= len(cleaned) <= 30
+            and not re.search(r"\d{3,}", cleaned)
+            and not any(
+                token in cleaned
+                for token in ("充值", "加款", "需求", "模板", "账户", "账号", "ID", "【", "】", "#")
+            )
+        ):
+            return cleaned
+        return ""
+    return ""
 
 # 台账默认值：服务费未提及补 0.00；提单号未提及先补“渠道”
 _DEFAULT_SERVICE_FEE = Decimal("0.00")
@@ -85,6 +172,7 @@ class RechargeRequest:
     remark: str = ""
     source_text: str = ""
     order_amount_cash: Decimal | None = None
+    natural_format: bool = False
     warnings: list[str] = field(default_factory=list)
 
 
@@ -123,37 +211,94 @@ def _block_value(block: str, labels: tuple[str, ...]) -> str:
     return ""
 
 
-def _account_items(block: str) -> list[tuple[str, Decimal | None]]:
-    match = re.search(
-        rf"(?:^|\n)\s*(?:{_ACCOUNT_LABEL})[ \t]*[：:][ \t]*([^\n]*)",
-        block,
-    )
-    if not match:
-        return []
+def _account_items(block: str) -> tuple[list[tuple[str, Decimal | None, str]], list[str], bool]:
+    """解析账户行。
 
-    items: list[tuple[str, Decimal | None]] = []
-    tail = match.group(1).strip()
-    if tail:
-        pair = _ACCOUNT_PAIR.search(tail)
-        if pair:
-            items.append((pair.group(1), parse_money(pair.group(2))))
+    支持两种写法：
+    - 模板写法：`充值账号ID：` 后跟多行「账户ID 金额」；
+    - 自然写法：`千川账户ID：188...` / `ADQ账户ID：123...`，金额可写在同一行或紧跟在
+      该账户后面的「充值20,000.00币」行。
+    返回 ([(账户ID, 金额, 平台)], 提醒列表, 是否自然写法)。
+    """
+    items: list[list[Any]] = []
+    warnings: list[str] = []
+    natural_used = False
+    in_group = False
+    group_platform = ""
+    loose_amounts: list[Decimal] = []
+
+    def attach_amount(amount: Decimal) -> None:
+        targets = [item for item in items if item[1] is None]
+        if len(targets) == 1:
+            targets[0][1] = amount
+        elif len(targets) > 1:
+            warnings.append("多个账户仅提供了一个充值金额，请分别写明每个账户的充值金额")
         else:
-            single = _ACCOUNT_SINGLE.search(tail)
-            if single:
-                items.append((single.group(1), None))
+            warnings.append("检测到未归属账户的充值金额，请确认")
 
-    rest = block[match.end():].lstrip("\n")
-    for line in rest.splitlines():
+    for raw_line in block.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        account_match = _ACCOUNT_LINE.match(line)
+        if account_match:
+            prefix = account_match.group("prefix") or ""
+            label = account_match.group("label") or ""
+            platform = _platform_from_account_label(prefix + label)
+            if platform:
+                natural_used = True
+            tail = (account_match.group("tail") or "").strip()
+            pair = _ACCOUNT_PAIR.search(tail) if tail else None
+            if pair:
+                items.append([pair.group(1), parse_money(pair.group(2)), platform])
+            else:
+                single = _ACCOUNT_SINGLE.search(tail) if tail else None
+                if single:
+                    tail_amount = _natural_amount_line(tail[single.end():])
+                    if tail_amount is not None:
+                        natural_used = True
+                    items.append([single.group(1), tail_amount, platform])
+            in_group = True
+            group_platform = platform
+            continue
+
+        amount = _natural_amount_line(line)
+        if amount is not None:
+            natural_used = True
+            if in_group:
+                attach_amount(amount)
+            else:
+                loose_amounts.append(amount)
+            continue
+
         if _LABEL_LINE.match(line):
-            break
+            in_group = False
+            continue
+        if not in_group:
+            continue
         pair = _ACCOUNT_PAIR.search(line)
         if pair:
-            items.append((pair.group(1), parse_money(pair.group(2))))
+            items.append([pair.group(1), parse_money(pair.group(2)), group_platform])
             continue
         single = _ACCOUNT_SINGLE.search(line)
         if single:
-            items.append((single.group(1), None))
-    return items
+            rest = (line[:single.start()] + line[single.end():]).strip()
+            rest_amount = _natural_amount_line(rest)
+            if rest_amount is not None:
+                natural_used = True
+            items.append([single.group(1), rest_amount, group_platform])
+
+    if loose_amounts:
+        targets = [item for item in items if item[1] is None]
+        if len(loose_amounts) == 1 and len(targets) == 1:
+            targets[0][1] = loose_amounts[0]
+        elif len(targets) > 1:
+            warnings.append("多个账户仅提供了一个充值金额，请分别写明每个账户的充值金额")
+        else:
+            warnings.append("检测到未归属账户的充值金额，请确认")
+
+    result = [(str(item[0]), item[1], str(item[2])) for item in items]
+    return result, warnings, natural_used
 
 
 def normalize_policy(raw: str) -> tuple[str, bool, str]:
@@ -182,7 +327,12 @@ def parse_requests(text: str) -> list[RechargeRequest]:
         if not recharge_detector.has_charge_hint(block):
             continue
         values = {key: _block_value(block, labels) for key, labels in _LABELS.items()}
-        accounts = _account_items(block)
+        accounts, account_warnings, natural_used = _account_items(block)
+        if not values["customer_name"] and not values["entity_name"]:
+            natural_customer = _natural_customer_name(block)
+            if natural_customer:
+                values["customer_name"] = natural_customer
+                natural_used = True
         order_date = normalize_order_date(values["order_date"])
         policy_value, policy_ambiguous, policy_raw = normalize_policy(values["policy"])
         internal_policy_value, _internal_ambiguous, _internal_raw = normalize_policy(values["internal_policy"])
@@ -225,12 +375,15 @@ def parse_requests(text: str) -> list[RechargeRequest]:
                 remark=values["remark"],
                 source_text=block,
                 order_amount_cash=order_amount_cash,
+                natural_format=natural_used,
             )
             request.warnings.append("未识别到充值账户ID")
+            request.warnings.extend(account_warnings)
             requests.append(request)
             continue
 
-        for account_id, account_amount in accounts:
+        for account_id, account_amount, account_platform in accounts:
+            platform = account_platform or values["platform"]
             recharge_amount = (
                 account_amount
                 if account_amount is not None
@@ -260,7 +413,7 @@ def parse_requests(text: str) -> list[RechargeRequest]:
                 recharge_amount=recharge_amount,
                 outbound_payment_amount=outbound_payment_amount,
                 service_fee_amount=_service_fee(values["service_fee_amount"]),
-                platform=values["platform"],
+                platform=platform,
                 policy_value=policy_value,
                 policy_raw=policy_raw,
                 policy_ambiguous=policy_ambiguous,
@@ -270,7 +423,13 @@ def parse_requests(text: str) -> list[RechargeRequest]:
                 remark=values["remark"],
                 source_text=block,
                 order_amount_cash=order_amount_cash,
+                natural_format=natural_used,
             )
+            if account_platform and values["platform"] and account_platform != values["platform"]:
+                request.warnings.append(
+                    f"账户 {account_id} 标注平台「{account_platform}」与投放平台「{values['platform']}」不一致，已按账户标注登记"
+                )
+            request.warnings.extend(account_warnings)
             requests.append(request)
     return requests
 

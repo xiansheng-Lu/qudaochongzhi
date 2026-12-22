@@ -16,6 +16,10 @@ TEXT = """客户名称：翡翠王朝
 收款金额：10000
 对客政策：0%"""
 
+NATURAL_TEXT = """知予慕禾
+千川账户ID：1883278207191067
+充值20,000.00币"""
+
 
 def make_msg(content="", images=None, sender="u-ext", group="g-ext", msg_id="m"):
     return {
@@ -130,6 +134,20 @@ class RechargeImageCollectTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.captured), 1)
         self.assertIn("第二版", self.captured[0]["text"])
         self.assertEqual(len(self.captured[0]["images"]), 1)
+
+    async def test_natural_message_then_image_registers_with_image(self):
+        await recharge_handler._process_recharge_group(make_msg(content=NATURAL_TEXT, msg_id="n1"))
+        self.assertEqual(self.captured, [])
+        await asyncio.sleep(0.05)
+        await recharge_handler._process_recharge_group(img_msg(0, msg_id="n2"))
+        self.assertTrue(await self._wait_captured())
+        self.assertEqual(len(self.captured[0]["images"]), 1)
+        self.assertIn("1883278207191067", self.captured[0]["text"])
+
+    async def test_natural_message_without_image_registers_after_wait(self):
+        await recharge_handler._process_recharge_group(make_msg(content=NATURAL_TEXT, msg_id="n3"))
+        self.assertTrue(await self._wait_captured())
+        self.assertEqual(self.captured[0]["images"], [])
 
     async def test_image_from_other_sender_not_attached(self):
         await recharge_handler._process_recharge_group(make_msg(content=TEXT, msg_id="t6"))

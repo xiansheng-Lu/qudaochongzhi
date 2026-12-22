@@ -68,7 +68,7 @@ def _amount_from_text(lines: list[str]) -> Optional[str]:
 
 
 def _payer_from_text(lines: list[str]) -> Optional[str]:
-    value = _value_after(lines, "付款方户名")
+    value = _value_after(lines, "付款方户名") or _value_after(lines, "付款人")
     if value:
         return value
     for line in lines:
@@ -83,6 +83,11 @@ def _payee_from_text(lines: list[str]) -> Optional[str]:
         value = _value_after(lines, label)
         if value:
             return value
+    for line in lines:
+        # 手机银行转账回单常见写法：「转给陈双金」
+        match = re.search(r"转给\s*([\u4e00-\u9fa5A-Za-z0-9·]{2,20})", line)
+        if match:
+            return match.group(1).strip()
     return None
 
 
