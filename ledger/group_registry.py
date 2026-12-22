@@ -62,8 +62,6 @@ def _normalize(entry: dict[str, Any]) -> dict[str, Any]:
         "enabled": bool(entry.get("enabled", True)),
         "purpose": str(entry.get("purpose") or "").strip(),
         "allow_senders": [str(sender).strip() for sender in senders if str(sender).strip()],
-        # UI 通道（截屏识别）用：群聊在企微客户端里显示的会话标题
-        "chat_title": str(entry.get("chat_title") or "").strip(),
     }
 
 
@@ -171,20 +169,4 @@ def validate() -> list[str]:
         problems.append("没有已启用的 recharge_request 群")
     if not get_publish_group_id():
         problems.append("未配置充值发布群（群注册表 publish_order 群或 RPA_PUBLISH_GROUP_ID）")
-    if str(config.GATEWAY_TRANSPORT or "").strip().lower() == "ui":
-        for entry in raw:
-            if not isinstance(entry, dict) or not bool(entry.get("enabled", True)):
-                continue
-            group_id = str(entry.get("group_id") or "").strip()
-            if group_id and not str(entry.get("chat_title") or "").strip():
-                problems.append(f"UI 通道下群 {group_id} 必须配置 chat_title（企微客户端里的会话标题）")
     return problems
-
-
-def chat_title_candidates() -> list[tuple[str, str]]:
-    """UI 通道用：返回已启用且配置了 chat_title 的 (group_id, chat_title) 列表。"""
-    result: list[tuple[str, str]] = []
-    for group in list_groups():
-        if group["enabled"] and group["chat_title"]:
-            result.append((group["group_id"], group["chat_title"]))
-    return result

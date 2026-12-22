@@ -457,10 +457,9 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
             await transport.start()
 
 
-class GatewaySelectionTest(unittest.TestCase):
+class GatewayTransportTest(unittest.TestCase):
     def test_build_transport_hook(self):
-        with mock.patch.object(config, "GATEWAY_TRANSPORT", "hook"), \
-                mock.patch.object(config, "WECOM_HOOK_INSTANCE_PORT", 1273):
+        with mock.patch.object(config, "WECOM_HOOK_INSTANCE_PORT", 1273):
             transport = im_gateway.build_transport()
         self.assertIsInstance(transport, WxWorkHookTransport)
         self.assertEqual(transport.instance_port, 1273)

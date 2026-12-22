@@ -34,16 +34,6 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
-def _env_float(name: str, default: float) -> float:
-    raw = _env(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
-
 # 自研 IM 通道（RPA / 协议服务）：对端 HTTP 接口与本地回调地址
 RPA_BASE_URL = _env("RPA_BASE_URL")
 RPA_TOKEN = _env("RPA_TOKEN")
@@ -57,23 +47,10 @@ GROUP_REGISTRY_PATH = _env("GROUP_REGISTRY_PATH", str(BASE_DIR / "group_registry
 # 充值发布群 ID；留空时取群注册表中启用的 purpose=publish_order 群
 RPA_PUBLISH_GROUP_ID = _env("RPA_PUBLISH_GROUP_ID")
 
-# 自建网关（im_gateway.py）监听地址：机器人通过 RPA_BASE_URL 指向它，模拟模式也用它
+# 自建网关（im_gateway.py）监听地址：机器人通过 RPA_BASE_URL 指向它
 GATEWAY_HOST = _env("GATEWAY_HOST", "127.0.0.1")
 GATEWAY_PORT = _env_int("GATEWAY_PORT", 19000)
-# 网关底层通道：sim=内置模拟（默认，不接真实客户端）；ui=本机企微客户端 UI 自动化（wxwork_ui.py）
-GATEWAY_TRANSPORT = _env("GATEWAY_TRANSPORT", "sim").strip().lower() or "sim"
-
-# UI 通道参数（GATEWAY_TRANSPORT=ui 时生效）
-# 轮询间隔秒；窗口画面无变化时跳过 OCR，不额外耗 CPU
-WECOM_UI_POLL_INTERVAL = _env_float("WECOM_UI_POLL_INTERVAL", 3.0)
-# 是否允许模拟键鼠（切换会话、粘贴、回车）。首次联调先用 false，只读不打扰桌面
-WECOM_UI_ALLOW_INPUT = _env_bool("WECOM_UI_ALLOW_INPUT", False)
-# 群里 @ 机器人时显示的名字（逗号分隔，如「渠道充值-小易」）；命中后写入 mention_ids
-WECOM_UI_BOT_NAMES = _env("WECOM_UI_BOT_NAMES")
-# 水印关键词（逗号分隔，兜底过滤 OCR 读到的斜向水印碎片）
-WECOM_UI_WATERMARK_KEYWORDS = _env("WECOM_UI_WATERMARK_KEYWORDS")
-
-# PC Hook 通道参数（GATEWAY_TRANSPORT=hook 时生效；Wecome-Work-Hook 本机服务）
+# PC Hook 通道参数（Wecome-Work-Hook 本机服务）
 # Wecome 工具的 Express 接口地址（设置→HTTP→监听端口，默认 8888）
 WECOM_HOOK_API_BASE = _env("WECOM_HOOK_API_BASE", "http://127.0.0.1:8888")
 # 当前企微实例的 HTTP 端口（Wecome 界面/接口调试预览里的 port，如 1273），发送接口必带

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""企微 PC Hook 通道（Transport 实现，GATEWAY_TRANSPORT=hook）。
+"""企微 PC Hook 通道（Transport 实现）。
 
 对端为 Wecome-Work-Hook（企微助手，适配企微 5.0.3.6005）在本机开的 HTTP 服务：
 - 入站：Wecome 把收到的消息 POST 到本通道监听的 /hook/events；这里把回调字段归一化
@@ -348,8 +348,6 @@ def _post_json(url: str, payload: dict[str, Any], timeout: float = _HTTP_TIMEOUT
 
 class WxWorkHookTransport(im_gateway.Transport):
     """本机企微客户端 Hook（Wecome-Work-Hook）通道。"""
-
-    simulation_enabled = False
 
     def __init__(
         self,
