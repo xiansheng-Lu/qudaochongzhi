@@ -173,6 +173,8 @@ class RechargeRequest:
     source_text: str = ""
     order_amount_cash: Decimal | None = None
     natural_format: bool = False
+    declared_coin: Decimal | None = None
+    outbound_declared: bool = False
     warnings: list[str] = field(default_factory=list)
 
 
@@ -376,6 +378,8 @@ def parse_requests(text: str) -> list[RechargeRequest]:
                 source_text=block,
                 order_amount_cash=order_amount_cash,
                 natural_format=natural_used,
+                declared_coin=block_recharge,
+                outbound_declared=declared_outbound is not None,
             )
             request.warnings.append("未识别到充值账户ID")
             request.warnings.extend(account_warnings)
@@ -424,6 +428,8 @@ def parse_requests(text: str) -> list[RechargeRequest]:
                 source_text=block,
                 order_amount_cash=order_amount_cash,
                 natural_format=natural_used,
+                declared_coin=account_amount if account_amount is not None else block_recharge,
+                outbound_declared=declared_outbound is not None,
             )
             if account_platform and values["platform"] and account_platform != values["platform"]:
                 request.warnings.append(
@@ -460,6 +466,58 @@ def resolve_customers(requests: list[RechargeRequest]) -> None:
                     f"消息主体「{request.entity_name}」与客户映射「{mapped_entity}」不一致，请确认"
                 )
             request.entity_name = mapped_entity
+
+
+def apply_ledger_policies(requests: list[RechargeRequest]) -> None:
+    """按账户ID从台账历史回填对客/对内政策，并按最终政策重算派生金额。
+
+    规则：
+    - 台账历史有该账户有效政策时以历史为准（消息写了不同值只提醒不采用）；
+    - 历史没有时沿用消息里写的政策；两者都没有则保持缺省（待运营在台账补充）；
+    - 客户显式填写的充值金额（币）/下单金额（现金）/对外打款金额不被覆盖；
+      缺失的派生金额按固定公式补算。
+    """
+    if not requests:
+        return
+    policies = excel_store.find_account_policies([r.account_id for r in requests if r.account_id])
+    for request in requests:
+        if not request.account_id:
+            continue
+        history = policies.get(request.account_id, {})
+        hist_customer = history.get("customer_policy", "")
+        hist_internal = history.get("internal_policy", "")
+        if hist_customer:
+            if request.policy_value and request.policy_value != hist_customer:
+                request.warnings.append("消息对客政策与台账历史不一致，已按台账历史政策登记")
+            request.policy_value = hist_customer
+        if hist_internal:
+            if request.internal_policy_value and request.internal_policy_value != hist_internal:
+                request.warnings.append("消息对内政策与台账历史不一致，已按台账历史政策登记")
+            request.internal_policy_value = hist_internal
+
+        customer_policy = request.policy_value
+        internal_policy = request.internal_policy_value
+        if request.declared_coin is not None:
+            request.recharge_amount = round_money(request.declared_coin)
+            if request.cash_amount is not None:
+                request.order_amount_cash = round_money(request.cash_amount)
+            elif customer_policy:
+                request.order_amount_cash = cash_from_coin(request.recharge_amount, customer_policy)
+        elif request.cash_amount is not None:
+            request.order_amount_cash = round_money(request.cash_amount)
+            request.recharge_amount = (
+                coin_from_cash(request.cash_amount, customer_policy) if customer_policy else None
+            )
+        elif request.recharge_amount is not None and customer_policy:
+            request.order_amount_cash = cash_from_coin(request.recharge_amount, customer_policy)
+
+        if not request.outbound_declared:
+            if request.recharge_amount is not None and internal_policy:
+                request.outbound_payment_amount = outbound_from_coin(
+                    request.recharge_amount, internal_policy
+                )
+            else:
+                request.outbound_payment_amount = None
 
 
 def parse_payment_items(payment_texts: list[str]) -> tuple[list[PaymentSummary], list[str]]:

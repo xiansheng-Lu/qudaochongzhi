@@ -341,11 +341,17 @@ gdt-k-33-123456-86389816-215699540678-94
         reply = self.channel.replies[-1]
         lines = reply.splitlines()
         self.assertEqual(lines[0], "核验金额、账户无误")
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 3)
         self.assertIn("LD-", lines[1])
         self.assertIn("翡翠王朝", lines[1])
         self.assertIn("86389816", lines[1])
         self.assertIn("10000.00", lines[1])
+        self.assertIn("已通知外部群", lines[2])
+        # 外部群收到充值完成通知（含金额与账户）
+        notices = [text for text in self.channel.replies if "【充值完成通知】" in text]
+        self.assertEqual(len(notices), 1)
+        self.assertIn("86389816", notices[0])
+        self.assertIn("已完成充值", notices[0])
         # 回执里的公司名不覆盖客户映射中已登记的主体
         mapping = excel_store.get_customer_account("86389816")
         self.assertEqual(mapping["entity_name"], "云南翡翠王朝网络科技有限公司")

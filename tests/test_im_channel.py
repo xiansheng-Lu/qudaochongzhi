@@ -546,9 +546,12 @@ class MainDispatchTest(unittest.TestCase):
         self._send(self._msg("核算并发布 86389816", sender=OPS_SENDER, group=OPS_GROUP))
         texts = [text for _group, text in self.channel.sent]
         self.assertEqual(len(texts), 2)
-        self.assertIn("核算通过 1 条，已发布充值需求", texts[0])
-        self.assertIn("实际充值金额：9950.25", texts[1])
-        self.assertIn("渠道合作方：福建云赢", texts[1])
+        self.assertIn("【充值】", texts[0])
+        self.assertIn("渠道合作方：福建云赢", texts[0])
+        self.assertIn("充值账号ID：\n86389816        10000", texts[0])
+        self.assertIn("对客政策：0%", texts[0])
+        self.assertIn("核算通过 1 条，已发布充值需求", texts[1])
+        self.assertEqual(self.channel.sent[0][0], OPS_GROUP)
         self.assertEqual(self.channel.sent[1][0], OPS_GROUP)
         self.assertEqual(excel_store.list_entries()[0]["workflow_status"], "已发布")
 

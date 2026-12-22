@@ -85,14 +85,17 @@ class PolicyAndMessageTest(unittest.TestCase):
     def test_publish_message_matches_screenshot_format(self) -> None:
         entry = make_entry("86389816", "翡翠王朝", "10000", "10000", "9950.25", "1", "1.005")
         message = cp.format_publish_message([cp.audit_entry(entry)])
+        self.assertIn("【充值】", message)
         self.assertIn("渠道合作方：福建云赢", message)
         self.assertIn("客户名称：翡翠王朝", message)
-        self.assertIn("投放平台：ADQ", message)
-        self.assertIn("充值账号ID：86389816", message)
-        self.assertIn("实际充值金额：9950.25", message)
-        self.assertNotIn("充值金额：10000", message)
+        self.assertIn("充值金额：10000", message)
+        self.assertIn("充值账号ID：\n86389816        10000", message)
+        self.assertNotIn("投放平台", message)
+        self.assertNotIn("实际充值金额", message)
+        self.assertNotIn("对内政策", message)
         self.assertIn("对客政策：0%", message)
-        self.assertIn("对内政策：0.5%", message)
+        self.assertNotIn("收款金额", message)
+        self.assertNotIn("打款截图", message)
 
     def test_parse_publish_command(self) -> None:
         one = cp.parse_publish_command("核算并发布 86389816")
@@ -185,7 +188,8 @@ class LedgerIntegrationTest(unittest.TestCase):
         self.assertEqual(missing, [])
         excel_store.mark_status([item.entry_id for item in items], cp.STATUS_PUBLISHED)
         message = cp.format_publish_message(items)
-        self.assertEqual(len([line for line in message.splitlines() if "：" in line]), 14)
+        self.assertEqual(message.count("【充值】"), 2)
+        self.assertEqual(len([line for line in message.splitlines() if "：" in line]), 10)
         statuses = [row["workflow_status"] for row in excel_store.list_entries()]
         self.assertEqual(statuses, [cp.STATUS_PUBLISHED, cp.STATUS_PUBLISHED])
 

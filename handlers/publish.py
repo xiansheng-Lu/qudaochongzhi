@@ -6,11 +6,12 @@
 """
 import asyncio
 import logging
+from pathlib import Path
 from typing import Any
 
 from handlers import common, recharge
-from ledger import excel_store, receipt_verify
-from recharge import charge_publish, chat_target
+from ledger import excel_store, notify_store, receipt_verify
+from recharge import charge_publish, chat_target, customer_notify
 
 logger = logging.getLogger("recharge_bot")
 
@@ -34,8 +35,8 @@ async def _run_charge_publish(
     items = [charge_publish.audit_entry(entry) for entry in publishable]
     blocked = any(not item.ok for item in items)
     report = charge_publish.format_audit_report(items, missing, blocked=blocked, skipped=skipped)
-    await common._reply_text(msg, report)
     if blocked:
+        await common._reply_text(msg, report)
         logger.info("核算未通过，已阻断发布：账户=%s", command.account_ids)
         return
 
@@ -46,22 +47,75 @@ async def _run_charge_publish(
         )
         return
 
-    entry_ids = [item.entry_id for item in items if item.entry_id]
-    updated = excel_store.mark_status(entry_ids, charge_publish.STATUS_PUBLISHED)
-    logger.info("核算通过，已标记发布状态 %d 条: %s", len(updated), "、".join(updated))
-
-    content = charge_publish.format_publish_message(items)
-    try:
-        await asyncio.wait_for(
-            chat_target.send_markdown(common.get_channel(), publish_group, content),
-            timeout=common._REPLY_TIMEOUT,
+    # 运营补齐政策后，台账空白的派生金额在发布前按公式回填
+    backfill_failed: list[str] = []
+    for item in items:
+        if not item.backfill or not item.entry_id:
+            continue
+        try:
+            excel_store.update_entry(item.entry_id, item.backfill)
+        except Exception:
+            common._log_exception("backfill_publish_amounts")
+            backfill_failed.append(item.entry_id)
+    if backfill_failed:
+        await common._reply_text(
+            msg,
+            f"核算通过，但台账回填失败（条目 {'、'.join(backfill_failed)}，可能被 Excel 占用），请关闭后重试。",
         )
-        logger.info("充值需求已发布到充值群 group_id=%s, %d 条", publish_group, len(items))
+        return
+
+    groups = charge_publish.build_publish_groups(items)
+    channel = common.get_channel()
+    image_failed: list[str] = []
+    try:
+        if channel is None:
+            raise RuntimeError("通道未就绪")
+        for group in groups:
+            await asyncio.wait_for(
+                chat_target.send_markdown(channel, publish_group, group["text"]),
+                timeout=common._REPLY_TIMEOUT,
+            )
+            for path in group.get("payment_images", []):
+                if not Path(path).exists():
+                    image_failed.append(path)
+                    continue
+                try:
+                    await asyncio.wait_for(
+                        channel.send_image(publish_group, path),
+                        timeout=common._REPLY_TIMEOUT,
+                    )
+                except Exception:
+                    common._log_exception("charge_publish_image")
+                    image_failed.append(path)
+        logger.info(
+            "充值需求已发布到充值群 group_id=%s, %d 条, %d 单",
+            publish_group, len(items), len(groups),
+        )
     except asyncio.TimeoutError:
         await common._reply_text(msg, "核算通过，但发布到充值群超时，请检查通道后重试。")
+        return
     except Exception:
         common._log_exception("charge_publish_send")
         await common._reply_text(msg, "核算通过，但发布到充值群失败，请联系管理员查看日志。")
+        return
+
+    entry_ids = [item.entry_id for item in items if item.entry_id]
+    try:
+        updated = excel_store.mark_status(entry_ids, charge_publish.STATUS_PUBLISHED)
+        logger.info("核算通过，已标记发布状态 %d 条: %s", len(updated), "、".join(updated))
+    except Exception:
+        common._log_exception("mark_published_status")
+        await common._reply_text(
+            msg, "结构化充值单已发送到充值群，但台账状态标记失败，请关闭台账后人工修正状态。"
+        )
+        return
+
+    await common._reply_text(msg, report)
+    if image_failed:
+        await common._reply_text(
+            msg,
+            f"结构化充值单已发送，但 {len(image_failed)} 张打款截图转发失败，请人工补发到充值群。",
+        )
 
 
 def _learn_mapping_from_receipt(matched: list[tuple[dict[str, Any], dict[str, Any]]]) -> None:
@@ -100,6 +154,98 @@ def _mark_receipt_verified(matched: list[tuple[dict[str, Any], dict[str, Any]]])
         common._log_exception("mark_receipt_verified")
 
 
+async def _send_notification(
+    channel: Any,
+    group_id: str,
+    text: str,
+    image_paths: list[str] | None = None,
+) -> bool:
+    """向外部群发送回执截图 + 通知文案；先发图再发文本，避免重试时文案重复。"""
+    target = str(group_id or "").strip()
+    if channel is None or not target or not text:
+        return False
+    try:
+        for path in image_paths or []:
+            if path and Path(path).exists():
+                await asyncio.wait_for(
+                    channel.send_image(target, path),
+                    timeout=common._REPLY_TIMEOUT,
+                )
+        await asyncio.wait_for(
+            channel.send_text(target, text),
+            timeout=common._REPLY_TIMEOUT,
+        )
+        return True
+    except Exception:
+        common._log_exception("customer_notify_send")
+        return False
+
+
+async def _notify_customer_groups(
+    matched: list[tuple[dict[str, Any], dict[str, Any]]],
+    receipt_image_path: str = "",
+) -> str:
+    """回执核验通过后，按台账来源群分组发送充值完成通知；失败入队等待重试。"""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for _record, entry in matched:
+        group_id = str(entry.get("source_group_id") or "").strip()
+        if not group_id:
+            continue
+        grouped.setdefault(group_id, []).append(entry)
+    if not grouped:
+        return ""
+    channel = common.get_channel()
+    has_image = bool(receipt_image_path and Path(receipt_image_path).exists())
+    notes: list[str] = []
+    for group_id, entries in grouped.items():
+        text = customer_notify.format_customer_notice(entries, with_image=has_image)
+        image_paths = [receipt_image_path] if has_image else []
+        entry_ids = [str(entry.get("entry_id") or "") for entry in entries if entry.get("entry_id")]
+        ok = await _send_notification(channel, group_id, text, image_paths)
+        if ok:
+            try:
+                excel_store.mark_notified(entry_ids)
+            except Exception:
+                common._log_exception("mark_notified")
+            notes.append(f"已通知外部群（{len(entries)} 条）")
+            continue
+        try:
+            notify_store.enqueue(notify_store.make_task(group_id, text, image_paths, entry_ids))
+            notes.append(f"通知外部群失败（{len(entries)} 条），已排队重试")
+        except Exception:
+            common._log_exception("enqueue_customer_notify")
+            notes.append(f"通知外部群失败（{len(entries)} 条），请人工转发")
+    return "；".join(notes)
+
+
+async def _flush_pending_customer_notifications() -> int:
+    """后台补发外部群通知队列，成功则写通知时间并移除任务。"""
+    channel = common.get_channel()
+    if channel is None:
+        return 0
+    sent = 0
+    for task in notify_store.list_tasks():
+        task_id = str(task.get("task_id") or "")
+        group_id = str(task.get("group_id") or "").strip()
+        text = str(task.get("text") or "")
+        if not group_id or not text:
+            notify_store.remove(task_id)
+            continue
+        ok = await _send_notification(channel, group_id, text, task.get("image_paths") or [])
+        if not ok:
+            notify_store.bump_attempt(task_id)
+            continue
+        try:
+            excel_store.mark_notified(task.get("entry_ids") or [])
+        except Exception:
+            common._log_exception("mark_notified")
+        notify_store.remove(task_id)
+        sent += 1
+    if sent:
+        logger.info("外部群充值完成通知队列已补发 %d 条", sent)
+    return sent
+
+
 async def _handle_non_demand_images(
     msg: dict[str, Any],
     image_infos: list[dict[str, Any]],
@@ -108,10 +254,12 @@ async def _handle_non_demand_images(
     image_texts = await common._image_texts(msg, image_infos)
     if image_texts is None:
         return
+    image_paths = list(getattr(image_texts, "paths", []) or [])
     from recharge import image_fields
 
     replies: list[str] = []
-    for text in image_texts:
+    for index, text in enumerate(image_texts):
+        image_path = image_paths[index] if index < len(image_paths) else ""
         logger.info("图片 OCR 原文:\n%s", text)
         if image_fields.is_receipt_screenshot(text):
             records = image_fields.parse_receipt_records(text)
@@ -133,6 +281,9 @@ async def _handle_non_demand_images(
                             f"｜{entry.get('account_id', '')}"
                             f"｜应充值 {common._fmt_money(entry.get('recharge_amount_coin'))}"
                         )
+                    notice_note = await _notify_customer_groups(matched, image_path)
+                    if notice_note:
+                        lines_ok.append(notice_note)
                     replies.append("\n".join(lines_ok))
                 else:
                     lines_out = [

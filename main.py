@@ -23,7 +23,7 @@ import config
 from channels import rpa_adapter
 from core import im_channel
 from handlers import common, publish, recharge
-from ledger import excel_store, group_registry, smartsheet_sync
+from ledger import excel_store, group_registry, notify_store, smartsheet_sync
 
 
 _LOG_TO_FILE = os.getenv("LOG_TO_FILE", "true").strip().lower() not in {
@@ -164,6 +164,8 @@ async def _maintenance_loop() -> None:
                     common._smartsheet_dirty = True
             if common._smartsheet_dirty:
                 await asyncio.to_thread(common._sync_smartsheet_pending)
+            if notify_store.has_pending():
+                await publish._flush_pending_customer_notifications()
         except Exception:
             common._log_exception("maintenance_loop")
 

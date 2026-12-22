@@ -48,33 +48,52 @@ def verify_receipt_records(
             issues.append(f"回执第 {index} 条未识别到客户主体（公司名称），无法核对")
             continue
         amount = round_money(Decimal(amount))
-        candidates: list[dict[str, Any]] = []
-        for entry in remaining:
+        indexed: list[tuple[int, dict[str, Any]]] = []
+        for position, entry in enumerate(remaining):
             if (entry.get("account_id") or "").strip() != account_id:
                 continue
             entry_amount = parse_money(entry.get("recharge_amount_coin") or "")
             if entry_amount is None:
                 continue
             if round_money(Decimal(entry_amount)) == amount:
-                candidates.append(entry)
+                indexed.append((position, entry))
+        candidates = [entry for _position, entry in indexed]
         if not candidates:
             issues.append(
                 f"回执第 {index} 条（账户 {account_id}，金额 {amount}）在台账中无对应记录"
             )
             continue
+
+        def _priority(item: tuple[int, dict[str, Any]]) -> tuple[int, int, int]:
+            position, entry = item
+            status = str(entry.get("workflow_status") or "").strip()
+            verified = 0 if status != "已复核" else 1
+            published = 0 if status == "已发布" else 1
+            return (verified, published, -position)
+
+        ordered = [entry for _position, entry in sorted(indexed, key=_priority)]
+        unverified = [
+            entry for entry in ordered
+            if str(entry.get("workflow_status") or "").strip() != "已复核"
+        ]
+        if not unverified:
+            issues.append(
+                f"回执第 {index} 条（账户 {account_id}，金额 {amount}）对应台账记录已复核，不重复核验"
+            )
+            continue
         target = next(
-            (entry for entry in candidates if _norm_name(entry.get("entity_name")) == _norm_name(company)),
+            (entry for entry in ordered if _norm_name(entry.get("entity_name")) == _norm_name(company)),
             None,
         )
         if target is None:
-            named = [entry for entry in candidates if str(entry.get("entity_name") or "").strip()]
+            named = [entry for entry in ordered if str(entry.get("entity_name") or "").strip()]
             if named:
                 issues.append(
                     f"回执第 {index} 条（账户 {account_id}，金额 {amount}）客户主体「{company}」"
                     f"与台账主体「{named[0].get('entity_name', '')}」不一致"
                 )
             else:
-                entry_id = candidates[0].get("entry_id", "")
+                entry_id = ordered[0].get("entry_id", "")
                 issues.append(
                     f"回执第 {index} 条（账户 {account_id}，金额 {amount}）对应台账条目 {entry_id} "
                     "未登记主体名称，无法核对客户主体"

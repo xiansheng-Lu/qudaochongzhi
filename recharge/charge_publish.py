@@ -69,6 +69,8 @@ class AuditItem:
     checks: list[FieldCheck] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
     publish_fields: dict[str, str] = field(default_factory=dict)
+    backfill: dict[str, str] = field(default_factory=dict)
+    source: dict[str, Any] = field(default_factory=dict)
 
 
 def parse_publish_command(text: str) -> PublishCommand | None:
@@ -157,6 +159,7 @@ def audit_entry(entry: dict[str, Any]) -> AuditItem:
     customer_name = str(entry.get("customer_name") or "").strip()
     issues: list[str] = []
     checks: list[FieldCheck] = []
+    backfill: dict[str, str] = {}
     outbound_display = ""
 
     coin = _money(entry.get("recharge_amount_coin"))
@@ -176,8 +179,9 @@ def audit_entry(entry: dict[str, Any]) -> AuditItem:
         expected = cash_from_coin(coin, format(customer_policy, "f"))
         actual = _money(entry.get("order_amount_cash"))
         if actual is None:
-            issues.append("台账未填下单金额（现金），无法核对")
-            checks.append(FieldCheck("下单金额（现金）", expected, None, False, "台账未填"))
+            # 老账户/运营补政策后，台账空白派生金额按公式自动补算并在发布前回填
+            checks.append(FieldCheck("下单金额（现金）", expected, None, True, "台账未填，核算时按公式自动回填"))
+            backfill["order_amount_cash"] = format(expected, "f")
         else:
             actual = round_money(actual)
             ok = expected == actual
@@ -192,8 +196,8 @@ def audit_entry(entry: dict[str, Any]) -> AuditItem:
         outbound_display = _display_money(expected)
         actual = _money(entry.get("outbound_payment_amount"))
         if actual is None:
-            issues.append("台账未填对外打款金额，无法核对")
-            checks.append(FieldCheck("对外打款金额", expected, None, False, "台账未填"))
+            checks.append(FieldCheck("对外打款金额", expected, None, True, "台账未填，核算时按公式自动回填"))
+            backfill["outbound_payment_amount"] = format(expected, "f")
         else:
             actual = round_money(actual)
             ok = expected == actual
@@ -219,6 +223,8 @@ def audit_entry(entry: dict[str, Any]) -> AuditItem:
         checks=checks,
         issues=issues,
         publish_fields=publish_fields,
+        backfill=backfill,
+        source=dict(entry),
     )
 
 
@@ -264,10 +270,105 @@ def format_skip_notice(skipped: list[dict[str, Any]]) -> str:
     )
 
 
-def format_publish_message(items: list[AuditItem]) -> str:
-    """把核算通过的行生成结构化充值需求文本，按截图 7 项格式。"""
-    blocks: list[str] = []
+def _display_amount(value: Any) -> str:
+    if value in (None, ""):
+        return ""
+    amount = _money(value)
+    if amount is None:
+        return str(value).strip()
+    return _display_money(amount)
+
+
+def _entry_payment_images(entry: dict[str, Any]) -> list[str]:
+    raw = str(entry.get("payment_images") or "").strip()
+    if not raw:
+        return []
+    paths: list[str] = []
+    for part in raw.split("|"):
+        path = part.strip()
+        if path and path not in paths:
+            paths.append(path)
+    return paths
+
+
+def format_publish_group(group: dict[str, Any]) -> str:
+    """渲染单张【充值】结构化充值单（一客户一单、多账户合并）。"""
+    lines = [
+        "【充值】",
+        f"渠道合作方：{group.get('channel_port', '')}",
+        f"客户名称：{group.get('customer_name', '')}",
+    ]
+    if group.get("received_any"):
+        lines.append(f"收款金额：{_display_money(round_money(group['received_total']))}")
+    if group.get("coin_any"):
+        lines.append(f"充值金额：{_display_money(round_money(group['coin_total']))}")
+    lines.append("充值账号ID：")
+    for account_id, amount in group.get("accounts", []):
+        lines.append(f"{account_id}        {amount}")
+    lines.append("")
+    lines.append(f"对客政策：{group.get('policy_text', '')}")
+    if group.get("payment_images"):
+        lines.append("打款截图：")
+    return "\n".join(lines)
+
+
+def build_publish_groups(items: list[AuditItem]) -> list[dict[str, Any]]:
+    """按（渠道合作方、客户名称、对客政策）分组，从台账字段反推结构化充值单。
+
+    同组多账户合并为一单；不同客户/渠道/政策拆单。字段缺失时对应行自然省略
+    （如无到款金额不输出「收款金额」，无打款截图不输出「打款截图：」）。
+    """
+    groups: list[dict[str, Any]] = []
+    index: dict[tuple[str, str, str], dict[str, Any]] = {}
     for item in items:
-        lines = [f"{header}：{item.publish_fields.get(header, '')}" for header in publish_headers]
-        blocks.append("\n".join(lines))
-    return "\n\n".join(blocks)
+        source = item.source or {}
+        channel = str(source.get("channel_port") or item.publish_fields.get("渠道合作方") or "").strip()
+        customer = str(
+            source.get("customer_name") or item.customer_name or item.publish_fields.get("客户名称") or ""
+        ).strip()
+        policy_raw = str(source.get("customer_policy") or "").strip()
+        key = (channel, customer, policy_raw)
+        group = index.get(key)
+        if group is None:
+            policy_text = policy_to_percent(policy_raw) if policy_raw else ""
+            if not policy_text:
+                policy_text = str(item.publish_fields.get("对客政策") or "")
+            group = {
+                "channel_port": channel,
+                "customer_name": customer,
+                "policy_text": policy_text,
+                "received_total": Decimal("0.00"),
+                "coin_total": Decimal("0.00"),
+                "received_any": False,
+                "coin_any": False,
+                "accounts": [],
+                "payment_images": [],
+                "entry_ids": [],
+            }
+            index[key] = group
+            groups.append(group)
+
+        received = _money(source.get("received_amount"))
+        if received is not None:
+            group["received_total"] += received
+            group["received_any"] = True
+        coin = _money(source.get("recharge_amount_coin"))
+        if coin is not None:
+            group["coin_total"] += coin
+            group["coin_any"] = True
+        account_id = str(source.get("account_id") or item.account_id or "").strip()
+        group["accounts"].append((account_id, _display_amount(source.get("recharge_amount_coin"))))
+        for path in _entry_payment_images(source):
+            if path not in group["payment_images"]:
+                group["payment_images"].append(path)
+        if item.entry_id:
+            group["entry_ids"].append(item.entry_id)
+
+    for group in groups:
+        group["text"] = format_publish_group(group)
+    return groups
+
+
+def format_publish_message(items: list[AuditItem]) -> str:
+    """把核算通过的行生成结构化充值单文本（可能包含多张单，空行分隔）。"""
+    return "\n\n".join(group["text"] for group in build_publish_groups(items))

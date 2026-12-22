@@ -109,6 +109,14 @@ async def _reply_text(msg: dict[str, Any], content: str) -> None:
         _log_exception("reply_text")
 
 
+class ImageTexts(list):
+    """OCR 文本列表，附带每张图片保存到本地的路径（与文本下标一一对应）。"""
+
+    def __init__(self, texts: list[str], paths: list[str]) -> None:
+        super().__init__(texts)
+        self.paths = paths
+
+
 async def _image_texts(
     msg: dict[str, Any],
     image_infos: list[dict[str, Any]],
@@ -118,8 +126,10 @@ async def _image_texts(
     if channel is None:
         return None
     texts: list[str] = []
+    paths: list[str] = []
     for info in image_infos:
         url = str(info.get("url") or "")
+        saved_path = ""
         try:
             # OCR 是同步调用，必须丢进线程池执行，否则会冻结事件循环。
             buffer = await asyncio.wait_for(
@@ -129,8 +139,11 @@ async def _image_texts(
             try:
                 incoming_dir = Path(config.BASE_DIR) / "output" / "incoming"
                 incoming_dir.mkdir(parents=True, exist_ok=True)
-                (incoming_dir / f"{time.strftime('%Y%m%d_%H%M%S')}_{len(texts)}.png").write_bytes(buffer)
+                target = incoming_dir / f"{time.strftime('%Y%m%d_%H%M%S')}_{len(texts)}_{time.time_ns() % 1000000}.png"
+                target.write_bytes(buffer)
+                saved_path = str(target)
             except Exception:
+                saved_path = ""
                 _log_exception("save_incoming_image")
             text = await asyncio.wait_for(
                 asyncio.to_thread(
@@ -151,7 +164,8 @@ async def _image_texts(
             await _reply_text(msg, "打款截图识别失败，请重新发送打款截图。")
             return None
         texts.append(text)
-    return texts
+        paths.append(saved_path)
+    return ImageTexts(texts, paths)
 
 
 def _fmt_money(value: Any) -> str:

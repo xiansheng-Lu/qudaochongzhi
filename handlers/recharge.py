@@ -45,9 +45,11 @@ async def _register_requests(
         return
 
     recharge_request.resolve_customers(requests)
+    recharge_request.apply_ledger_policies(requests)
     image_texts = await common._image_texts(msg, image_infos or [])
     if image_texts is None:
         return
+    image_paths = [path for path in (getattr(image_texts, "paths", []) or []) if path]
     payments = recharge_request.merge_payments(image_texts)
     blocked, warnings = recharge_request.validate_requests(requests, payments)
 
@@ -82,6 +84,9 @@ async def _register_requests(
                 )
             data = entry.to_dict()
             data["requester"] = sender_id
+            data["source_group_id"] = msg.get("group_id", "")
+            if image_paths:
+                data["payment_images"] = "|".join(image_paths)
             duplicate = None
             if _DEDUP_OVERRIDE_KEYWORD not in source_text:
                 duplicate = excel_store.find_recent_duplicate(

@@ -45,11 +45,19 @@ _META_COLUMNS = [
     ("created_at", "登记时间"),
     ("smartsheet_record_id", "在线记录号"),
     ("workflow_status", "处理状态"),
+    ("source_group_id", "来源群ID"),
+    ("requester", "发起人"),
+    ("payment_images", "打款截图"),
+    ("notified_at", "通知客户时间"),
 ]
 _ENTRY_ID_COL = 24
 _CREATED_AT_COL = 25
 _RECORD_ID_COL = 26
 _STATUS_COL = 27
+_META_COLUMN = {
+    key: _ENTRY_ID_COL + offset for offset, (key, _label) in enumerate(_META_COLUMNS)
+}
+_META_LAST_COL = _ENTRY_ID_COL + len(_META_COLUMNS) - 1
 _MONEY_QUANT = Decimal("0.01")
 _BACKUP_KEEP = 50
 
@@ -213,7 +221,7 @@ def ensure_workbook() -> None:
 def _read_entries_from_ws(ws) -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     for row_idx in range(3, ws.max_row + 1):
-        raw = [ws.cell(row=row_idx, column=col).value for col in range(1, _STATUS_COL + 1)]
+        raw = [ws.cell(row=row_idx, column=col).value for col in range(1, _META_LAST_COL + 1)]
         biz_raw = raw[:len(_BIZ_KEYS)]
         meta_raw = raw[len(_BIZ_KEYS):]
         if all(value in (None, "") for value in raw):
@@ -236,6 +244,10 @@ def _read_entries_from_ws(ws) -> list[dict[str, Any]]:
         entry["created_at"] = _datetime_text(meta_raw[1])
         entry["smartsheet_record_id"] = _text(meta_raw[2]).strip()
         entry["workflow_status"] = _text(meta_raw[3]).strip()
+        entry["source_group_id"] = _text(meta_raw[4]).strip()
+        entry["requester"] = _text(meta_raw[5]).strip()
+        entry["payment_images"] = _text(meta_raw[6]).strip()
+        entry["notified_at"] = _datetime_text(meta_raw[7])
         entry["_row"] = row_idx
         entries.append(entry)
     return entries
@@ -297,14 +309,8 @@ def assign_entry_ids(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _write_meta_cells(ws, row_idx: int, entry: dict[str, Any]) -> None:
-    values = [
-        entry.get("entry_id", ""),
-        entry.get("created_at", ""),
-        entry.get("smartsheet_record_id", ""),
-        entry.get("workflow_status", ""),
-    ]
-    for offset, value in enumerate(values):
-        cell = ws.cell(row=row_idx, column=_ENTRY_ID_COL + offset, value=value or None)
+    for key, _label in _META_COLUMNS:
+        cell = ws.cell(row=row_idx, column=_META_COLUMN[key], value=entry.get(key, "") or None)
         cell.number_format = "@"
 
 
@@ -372,16 +378,11 @@ def update_entry(entry_id: str, changes: dict[str, Any]) -> dict[str, Any] | Non
             if key in _BIZ_COLUMN:
                 ws.cell(row=target_row, column=_BIZ_COLUMN[key], value=_excel_value(key, value))
                 business_changed = True
-            elif key == "created_at":
-                cell = ws.cell(row=target_row, column=_CREATED_AT_COL, value=str(value or "") or None)
+            elif key in _META_COLUMN:
+                cell = ws.cell(row=target_row, column=_META_COLUMN[key], value=str(value or "") or None)
                 cell.number_format = "@"
-                business_changed = True
-            elif key == "smartsheet_record_id":
-                cell = ws.cell(row=target_row, column=_RECORD_ID_COL, value=str(value or "") or None)
-                cell.number_format = "@"
-            elif key == "workflow_status":
-                cell = ws.cell(row=target_row, column=_STATUS_COL, value=str(value or "") or None)
-                cell.number_format = "@"
+                if key == "created_at":
+                    business_changed = True
         _save_wb(wb, backup=business_changed)
         for entry in _read_entries_from_ws(ws):
             if entry["entry_id"] == entry_id:
@@ -403,6 +404,28 @@ def mark_status(entry_ids: list[str], status: str) -> list[str]:
             current = _text(ws.cell(row=row_idx, column=_ENTRY_ID_COL).value).strip()
             if current in wanted:
                 cell = ws.cell(row=row_idx, column=_STATUS_COL, value=status)
+                cell.number_format = "@"
+                updated.append(current)
+        if updated:
+            _save_wb(wb)
+    return updated
+
+
+def mark_notified(entry_ids: list[str], notified_at: str | None = None) -> list[str]:
+    """记录外部群通知成功时间，返回已更新的条目编号。"""
+    targets = [str(value or "").strip() for value in entry_ids if str(value or "").strip()]
+    if not targets:
+        return []
+    stamp = notified_at or _now()
+    updated: list[str] = []
+    with _LOCK:
+        wb = _load_wb()
+        ws = wb[excel_exporter.LEDGER_SHEET_TITLE]
+        wanted = set(targets)
+        for row_idx in range(3, ws.max_row + 1):
+            current = _text(ws.cell(row=row_idx, column=_ENTRY_ID_COL).value).strip()
+            if current in wanted:
+                cell = ws.cell(row=row_idx, column=_META_COLUMN["notified_at"], value=stamp)
                 cell.number_format = "@"
                 updated.append(current)
         if updated:
@@ -579,6 +602,44 @@ def upsert_customer_account(
             "source": source,
             "updated_at": now,
         }
+
+
+def _valid_policy(value: Any) -> str:
+    """有效政策乘数（>0 的数值）；「待确认」/空/非法值返回空串。"""
+    text = _text(value).strip()
+    if not text:
+        return ""
+    try:
+        number = Decimal(text)
+    except InvalidOperation:
+        return ""
+    if number <= 0:
+        return ""
+    return format(number.normalize(), "f")
+
+
+def find_account_policies(account_ids: list[str]) -> dict[str, dict[str, str]]:
+    """按账户ID从台账历史（从新到旧）找最近有效的对客政策与对内政策乘数。
+
+    返回 {account_id: {"customer_policy": "1.085", "internal_policy": "1.035"}}；
+    无历史或历史均为「待确认」时对应值为空串。
+    """
+    wanted = [aid for aid in (_id_text(value) for value in account_ids) if aid]
+    result = {aid: {"customer_policy": "", "internal_policy": ""} for aid in wanted}
+    if not wanted:
+        return result
+    with _LOCK:
+        wb = _load_wb()
+        entries = _read_entries_from_ws(wb[excel_exporter.LEDGER_SHEET_TITLE])
+    for entry in reversed(entries):
+        item = result.get(entry.get("account_id", ""))
+        if item is None:
+            continue
+        if not item["customer_policy"]:
+            item["customer_policy"] = _valid_policy(entry.get("customer_policy"))
+        if not item["internal_policy"]:
+            item["internal_policy"] = _valid_policy(entry.get("internal_policy"))
+    return result
 
 
 def resolve_account(account_id: str) -> dict[str, Any] | None:
