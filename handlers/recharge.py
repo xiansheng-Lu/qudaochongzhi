@@ -128,7 +128,7 @@ async def _register_requests(
     except excel_store.LedgerWriteError:
         logger.warning("Excel 台账被占用，%d 条登记转入待写队列", len(saved))
         excel_store.queue_pending(saved, merge_payment=merge_payment)
-        ledger_note = "Excel 台账暂被占用，已进入待写队列，文件释放后自动补写"
+        ledger_note = "Excel 台账暂被占用，已进入待写队列，文件释放后自动补写并发布充值需求"
     except Exception:
         common._log_exception("register_requests")
         await common._reply_text(msg, "需求已识别，但台账写入失败，请联系管理员查看日志。")
@@ -151,6 +151,10 @@ async def _register_requests(
         )
     await common._reply_text(msg, reply)
     logger.info("台账已登记 %d 条, account=%s, 条目=%s", len(saved), requests[0].account_id, "、".join(item["entry_id"] for item in saved))
+    if not ledger_note:
+        from handlers import publish
+        publish.mark_pending_publish(item["account_id"] for item in saved)
+        await publish.flush_pending_publish()
 
 
 def _format_ledger_reply(

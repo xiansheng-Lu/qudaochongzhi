@@ -3,8 +3,8 @@
 
 由 im_channel / rpa_adapter 接收已登记群的消息并归一化，本文件只做消息路由与业务处理：
 1. 外部充值需求群：识别充值需求文字，解析打款截图，写入 Excel 台账（唯一正本）并累计客户映射，增量推送在线智能表格；
-2. 内部充值发布群：响应「核算并发布 + 账户ID」，核算通过后把结构化充值单发送到充值发布群；
-3. 内部充值发布群：识别回执截图并核验台账记录，通过后累计客户映射、标记已复核。
+2. 登记成功后自动核算台账并把结构化充值单发送到内部充值发布群，运营无需发指令；
+3. 内部充值发布群：识别回执截图并核验台账记录，通过后累计客户映射、标记已复核并通知外部群。
 
 业务处理实现位于 handlers/ 包：common（通道状态与横切能力）、recharge（外部需求群）、
 publish（内部发布群）；本文件保留入口装配：日志、单实例锁、消息去重、路由与后台维护。
@@ -160,10 +160,17 @@ async def _maintenance_loop() -> None:
         await asyncio.sleep(_MAINTENANCE_INTERVAL)
         try:
             if excel_store.has_pending():
-                if await asyncio.to_thread(common._flush_pending_ledger) and smartsheet_sync.is_enabled():
-                    common._smartsheet_dirty = True
+                flushed = await asyncio.to_thread(common._flush_pending_ledger)
+                if flushed:
+                    publish.mark_pending_publish(
+                        entry.get("account_id") for entry in flushed if entry.get("account_id")
+                    )
+                    if smartsheet_sync.is_enabled():
+                        common._smartsheet_dirty = True
             if common._smartsheet_dirty:
                 await asyncio.to_thread(common._sync_smartsheet_pending)
+            if publish.has_pending_publish():
+                await publish.flush_pending_publish()
             if notify_store.has_pending():
                 await publish._flush_pending_customer_notifications()
         except Exception:

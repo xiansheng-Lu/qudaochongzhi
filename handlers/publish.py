@@ -16,36 +16,51 @@ from recharge import charge_publish, chat_target, customer_notify
 logger = logging.getLogger("recharge_bot")
 
 
-async def _run_charge_publish(
-    msg: dict[str, Any],
-    command: charge_publish.PublishCommand,
-) -> None:
-    """核算指定账户的台账行：通过则主动发布结构化需求到充值发布群并标记状态，否则阻断。"""
-    entries, missing = charge_publish.locate_entries(command.account_ids)
-    if not entries:
-        await common._reply_text(msg, "未在台账找到这些账户ID：" + "、".join(command.account_ids))
-        return
+_pending_publish_accounts: set[str] = set()
 
-    publishable, skipped = charge_publish.filter_publishable(entries, republish=command.republish)
+
+def mark_pending_publish(account_ids: Any) -> None:
+    """登记或台账补写成功后，把账户加入待自动发布集合。"""
+    for account_id in account_ids:
+        aid = str(account_id or "").strip()
+        if aid:
+            _pending_publish_accounts.add(aid)
+
+
+def has_pending_publish() -> bool:
+    return bool(_pending_publish_accounts)
+
+
+async def publish_for_accounts(account_ids: list[str]) -> bool:
+    """核算指定账户的台账行：通过则自动发布结构化充值需求并标记状态，否则阻断留待重试。"""
+    entries, _ = charge_publish.locate_entries(account_ids)
+    if not entries:
+        return False
+    publishable, _skipped = charge_publish.filter_publishable(entries)
     if not publishable:
-        await common._reply_text(msg, charge_publish.format_skip_notice(skipped))
-        logger.info("全部单据已被状态拦截，未发布：账户=%s", command.account_ids)
-        return
+        return True
+
+    publish_group = chat_target.get_publish_group_id()
+    channel = common.get_channel()
+    if not publish_group or channel is None:
+        return False
 
     items = [charge_publish.audit_entry(entry) for entry in publishable]
     blocked = any(not item.ok for item in items)
-    report = charge_publish.format_audit_report(items, missing, blocked=blocked, skipped=skipped)
     if blocked:
-        await common._reply_text(msg, report)
-        logger.info("核算未通过，已阻断发布：账户=%s", command.account_ids)
-        return
-
-    publish_group = chat_target.get_publish_group_id()
-    if not publish_group:
-        await common._reply_text(
-            msg, "核算通过，但未配置充值发布群（群注册表 publish_order 群或 RPA_PUBLISH_GROUP_ID），已阻断发布。"
-        )
-        return
+        report = charge_publish.format_audit_report(items, blocked=True)
+        try:
+            await asyncio.wait_for(
+                chat_target.send_markdown(
+                    channel, publish_group, "自动核算未通过，暂未发布充值需求：\n" + report
+                ),
+                timeout=common._REPLY_TIMEOUT,
+            )
+        except Exception:
+            common._log_exception("publish_blocked_notice")
+            return False
+        logger.info("自动核算未通过，已阻断发布：账户=%s", account_ids)
+        return False
 
     # 运营补齐政策后，台账空白的派生金额在发布前按公式回填
     backfill_failed: list[str] = []
@@ -58,18 +73,11 @@ async def _run_charge_publish(
             common._log_exception("backfill_publish_amounts")
             backfill_failed.append(item.entry_id)
     if backfill_failed:
-        await common._reply_text(
-            msg,
-            f"核算通过，但台账回填失败（条目 {'、'.join(backfill_failed)}，可能被 Excel 占用），请关闭后重试。",
-        )
-        return
+        return False
 
     groups = charge_publish.build_publish_groups(items)
-    channel = common.get_channel()
     image_failed: list[str] = []
     try:
-        if channel is None:
-            raise RuntimeError("通道未就绪")
         for group in groups:
             await asyncio.wait_for(
                 chat_target.send_markdown(channel, publish_group, group["text"]),
@@ -88,34 +96,39 @@ async def _run_charge_publish(
                     common._log_exception("charge_publish_image")
                     image_failed.append(path)
         logger.info(
-            "充值需求已发布到充值群 group_id=%s, %d 条, %d 单",
+            "充值需求已自动发布到充值群 group_id=%s, %d 条, %d 单",
             publish_group, len(items), len(groups),
         )
     except asyncio.TimeoutError:
-        await common._reply_text(msg, "核算通过，但发布到充值群超时，请检查通道后重试。")
-        return
+        common._log_exception("publish_timeout")
+        return False
     except Exception:
         common._log_exception("charge_publish_send")
-        await common._reply_text(msg, "核算通过，但发布到充值群失败，请联系管理员查看日志。")
-        return
+        return False
 
     entry_ids = [item.entry_id for item in items if item.entry_id]
     try:
         updated = excel_store.mark_status(entry_ids, charge_publish.STATUS_PUBLISHED)
-        logger.info("核算通过，已标记发布状态 %d 条: %s", len(updated), "、".join(updated))
+        logger.info("自动核算通过，已标记发布状态 %d 条: %s", len(updated), "、".join(updated))
     except Exception:
         common._log_exception("mark_published_status")
-        await common._reply_text(
-            msg, "结构化充值单已发送到充值群，但台账状态标记失败，请关闭台账后人工修正状态。"
-        )
-        return
+        return False
 
-    await common._reply_text(msg, report)
     if image_failed:
-        await common._reply_text(
-            msg,
-            f"结构化充值单已发送，但 {len(image_failed)} 张打款截图转发失败，请人工补发到充值群。",
-        )
+        logger.warning("自动发布时 %d 张打款截图转发失败：%s", len(image_failed), "、".join(image_failed))
+    return True
+
+
+async def flush_pending_publish() -> bool:
+    """处理待自动发布账户；成功的移出集合，阻断或失败的留待后台复查。"""
+    if not _pending_publish_accounts:
+        return False
+    accounts = sorted(_pending_publish_accounts)
+    ok = await publish_for_accounts(accounts)
+    if ok:
+        for account_id in accounts:
+            _pending_publish_accounts.discard(account_id)
+    return ok
 
 
 def _learn_mapping_from_receipt(matched: list[tuple[dict[str, Any], dict[str, Any]]]) -> None:
@@ -327,10 +340,6 @@ async def _process_publish_group(msg: dict[str, Any]) -> None:
         "收到充值发布群消息 group_id=%s sender_id=%s msg_id=%s text=%s",
         msg["group_id"], sender_id, msg.get("msg_id", ""), text,
     )
-    command = charge_publish.parse_publish_command(text)
-    if command is not None:
-        await _run_charge_publish(msg, command)
-        return
     if msg.get("images"):
         await _handle_non_demand_images(msg, msg["images"])
         return

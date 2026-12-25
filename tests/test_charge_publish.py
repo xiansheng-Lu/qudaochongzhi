@@ -97,22 +97,6 @@ class PolicyAndMessageTest(unittest.TestCase):
         self.assertNotIn("收款金额", message)
         self.assertNotIn("打款截图", message)
 
-    def test_parse_publish_command(self) -> None:
-        one = cp.parse_publish_command("核算并发布 86389816")
-        self.assertIsNotNone(one)
-        self.assertEqual(one.account_ids, ["86389816"])
-        many = cp.parse_publish_command("@机器人 核算 91932114 91431017 91932114")
-        self.assertIsNotNone(many)
-        self.assertEqual(many.account_ids, ["91932114", "91431017"])
-        self.assertIsNone(cp.parse_publish_command("充值 86389816 100元"))
-
-    def test_parse_republish_override(self) -> None:
-        cmd = cp.parse_publish_command("重新发布 86389816")
-        self.assertIsNotNone(cmd)
-        self.assertTrue(cmd.republish)
-        normal = cp.parse_publish_command("核算并发布 86389816")
-        self.assertFalse(normal.republish)
-
     def test_filter_publishable_by_status(self) -> None:
         published = make_entry("86389816", "翡翠王朝", "10000", "10000", "9950.25", "1", "1.005", entry_id="LD-1")
         verified = make_entry("91932114", "一盏灯", "29700", "27373.27", "28695.65", "1.085", "1.035", entry_id="LD-2")
@@ -124,24 +108,10 @@ class PolicyAndMessageTest(unittest.TestCase):
         self.assertEqual([e["entry_id"] for e in ok], ["LD-3"])
         self.assertEqual([e["entry_id"] for e in skipped], ["LD-1", "LD-2"])
 
-    def test_filter_publishable_republish_override(self) -> None:
-        published = make_entry("86389816", "翡翠王朝", "10000", "10000", "9950.25", "1", "1.005", entry_id="LD-1")
-        published["workflow_status"] = cp.STATUS_PUBLISHED
-        ok, skipped = cp.filter_publishable([published], republish=True)
-        self.assertEqual(len(ok), 1)
-        self.assertEqual(skipped, [])
-
-    def test_skip_notice_mentions_override(self) -> None:
-        entry = make_entry("86389816", "翡翠王朝", "10000", "10000", "9950.25", "1", "1.005", entry_id="LD-1")
-        entry["workflow_status"] = cp.STATUS_VERIFIED
-        notice = cp.format_skip_notice([entry])
-        self.assertIn("未重复发布", notice)
-        self.assertIn("重新发布", notice)
-
     def test_audit_report_blocks_on_diff(self) -> None:
         entry = make_entry("86389816", "翡翠王朝", "10000", "10000", "9999.99", "1", "1.005")
         item = cp.audit_entry(entry)
-        report = cp.format_audit_report([item], [], blocked=True)
+        report = cp.format_audit_report([item], blocked=True)
         self.assertIn("已阻断发布", report)
 
 
@@ -180,8 +150,7 @@ class LedgerIntegrationTest(unittest.TestCase):
             make_entry("86389816", "翡翠王朝", "10000", "10000", "9950.25", "1", "1.005"),
             make_entry("91932114", "一盏灯", "29700", "27373.27", "28695.65", "1.085", "1.035"),
         ])
-        command = cp.parse_publish_command("核算并发布 86389816 91932114")
-        entries, missing = cp.locate_entries(command.account_ids)
+        entries, missing = cp.locate_entries(["86389816", "91932114"])
         items = [cp.audit_entry(entry) for entry in entries]
         blocked = any(not item.ok for item in items)
         self.assertFalse(blocked)

@@ -143,6 +143,7 @@ class SopUpgradeTest(unittest.TestCase):
         self._orig_image_texts = handler_common._image_texts
         self._orig_seen = main._seen_msg_ids.copy()
         main._seen_msg_ids.clear()
+        publish_handler._pending_publish_accounts.clear()
         config.LEDGER_XLSX_PATH = os.path.join(self._tmp.name, "sop.xlsx")
         config.SMARTSHEET_WEBHOOK_URL = ""
         config.RPA_BOT_ACCOUNT_ID = BOT_ID
@@ -220,6 +221,9 @@ class SopUpgradeTest(unittest.TestCase):
     def _send(self, text: str, **kwargs) -> None:
         asyncio.run(main.handle_im_message(self._msg(text, **kwargs)))
 
+    def _last_reply(self, group: str) -> str:
+        return [text for gid, text in self.channel.sent if gid == group][-1]
+
     def _send_images(self, texts: list[str], paths: list[str], **kwargs) -> None:
         images = [{"url": f"fake-{i}", "aeskey": ""} for i in range(len(texts))]
 
@@ -244,8 +248,9 @@ class SopUpgradeTest(unittest.TestCase):
 充值账号ID：91071050
 充值金额：20000"""
         self._send(message)
-        reply = self.channel.replies[-1]
+        reply = self._last_reply(EXT_GROUP)
         self.assertEqual(reply, "已登记台账")
+        self.assertIn("自动核算未通过", self._last_reply(OPS_GROUP))
         entries = excel_store.list_entries()
         latest = entries[-1]
         self.assertEqual(latest["customer_policy"], "1.085")
@@ -279,24 +284,26 @@ class SopUpgradeTest(unittest.TestCase):
 投放平台：ADQ
 充值账号ID：77777777
 充值金额：10850""")
-        self.assertEqual(self.channel.replies[-1], "已登记台账")
+        self.assertEqual(self._last_reply(EXT_GROUP), "已登记台账")
+        self.assertIn("自动核算未通过", self._last_reply(OPS_GROUP))
         entry = excel_store.list_entries()[-1]
         self.assertEqual(entry["customer_policy"], "待确认")
         self.assertEqual(entry["internal_policy"], "")
         self.assertEqual(entry["order_amount_cash"], "")
         self.assertEqual(entry["outbound_payment_amount"], "")
-        # 运营在台账补充政策（仅补两项政策，派生金额留空）
+        self.assertEqual(entry["workflow_status"], "")
+        # 运营在台账补充政策后，后台复查自动补算并发布，无需发任何指令
         excel_store.update_entry(entry["entry_id"], {
             "customer_policy": "1.085", "internal_policy": "1.035",
         })
-        self._send("核算并发布 77777777", sender=OPS_SENDER, group=OPS_GROUP)
-        texts = [text for _group, text in self.channel.sent]
-        self.assertTrue(any("核算通过 1 条，已发布充值需求" in text for text in texts))
+        self.assertTrue(asyncio.run(publish_handler.flush_pending_publish()))
+        texts = [text for _group, text in self.channel.sent if _group == OPS_GROUP]
         self.assertTrue(any("【充值】" in text and "充值金额：10850" in text for text in texts))
         saved = excel_store.list_entries()[-1]
         self.assertEqual(saved["order_amount_cash"], "10000.00")
         self.assertEqual(saved["outbound_payment_amount"], "10483.09")
         self.assertEqual(saved["workflow_status"], "已发布")
+        self.assertFalse(publish_handler.has_pending_publish())
 
     # ---------- 模块 B：结构化充值单 ----------
 
@@ -356,12 +363,12 @@ class SopUpgradeTest(unittest.TestCase):
                        order_amount_cash="10000.00", outbound_payment_amount="9950.25",
                        payment_images=str(image_path), source_group_id=EXT_GROUP),
         ])
-        self._send("核算并发布 86389816", sender=OPS_SENDER, group=OPS_GROUP)
+        publish_handler.mark_pending_publish(["86389816"])
+        self.assertTrue(asyncio.run(publish_handler.flush_pending_publish()))
         self.assertEqual(self.channel.sent[0][0], OPS_GROUP)
         self.assertIn("【充值】", self.channel.sent[0][1])
         self.assertIn("打款截图：", self.channel.sent[0][1])
         self.assertIn((OPS_GROUP, str(image_path)), self.channel.images)
-        self.assertIn("核算通过 1 条，已发布充值需求", self.channel.sent[1][1])
         self.assertEqual(excel_store.list_entries()[0]["workflow_status"], "已发布")
         self.assertEqual(saved[0]["entry_id"], excel_store.list_entries()[0]["entry_id"])
 
@@ -372,9 +379,10 @@ class SopUpgradeTest(unittest.TestCase):
                        order_amount_cash="10000.00", outbound_payment_amount="9950.25"),
         ])
         self.channel.fail_structured = True
-        self._send("核算并发布 86389816", sender=OPS_SENDER, group=OPS_GROUP)
-        self.assertIn("发布到充值群失败", self.channel.replies[-1])
+        publish_handler.mark_pending_publish(["86389816"])
+        self.assertFalse(asyncio.run(publish_handler.flush_pending_publish()))
         self.assertEqual(excel_store.list_entries()[0]["workflow_status"], "")
+        self.assertTrue(publish_handler.has_pending_publish())
 
     # ---------- 模块 C：回执核验 ----------
 

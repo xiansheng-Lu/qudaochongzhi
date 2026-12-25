@@ -19,6 +19,7 @@ import main
 from channels import rpa_adapter
 from core import im_channel
 from handlers import common as handler_common
+from handlers import publish as publish_handler
 from ledger import excel_store, group_registry, user_store
 
 BOT_ID = "bot-account"
@@ -424,6 +425,7 @@ class MainDispatchTest(unittest.TestCase):
         _write_registry(registry_path, _default_groups())
         config.GROUP_REGISTRY_PATH = registry_path
         main._seen_msg_ids.clear()
+        publish_handler._pending_publish_accounts.clear()
         excel_store.ensure_workbook()
         seed = Path(__file__).resolve().parents[1] / "output" / "customer_seed.json"
         for record in json.loads(seed.read_text(encoding="utf-8")):
@@ -510,8 +512,9 @@ class MainDispatchTest(unittest.TestCase):
         second = self._msg(MSG_REGISTER, msg_id="dup-1")
         self._send(first)
         self._send(second)
-        self.assertEqual(len(self.channel.sent), 1)
-        self.assertEqual(self.channel.sent[0][1], "已登记台账")
+        self.assertEqual([text for group, text in self.channel.sent if group == EXT_GROUP], ["已登记台账"])
+        self.assertEqual(len([text for group, text in self.channel.sent if group == OPS_GROUP]), 1)
+        self.assertIn("【充值】", [text for group, text in self.channel.sent if group == OPS_GROUP][0])
         self.assertEqual(len(excel_store.list_entries()), 1)
 
     def test_external_group_does_not_verify_receipts(self) -> None:
@@ -541,18 +544,21 @@ class MainDispatchTest(unittest.TestCase):
         finally:
             handler_common._image_texts = original_images
 
-    def test_publish_command_runs_in_publish_group_and_sends_to_target(self) -> None:
-        self._seed_publishable_entry()
-        self._send(self._msg("核算并发布 86389816", sender=OPS_SENDER, group=OPS_GROUP))
+    def test_auto_publish_after_register_and_ignore_manual_command(self) -> None:
+        self._send(self._msg(MSG_REGISTER, group=EXT_GROUP, sender=EXT_SENDER))
         texts = [text for _group, text in self.channel.sent]
         self.assertEqual(len(texts), 2)
-        self.assertIn("【充值】", texts[0])
-        self.assertIn("渠道合作方：福建云赢", texts[0])
-        self.assertIn("充值账号ID：\n86389816        10000", texts[0])
-        self.assertIn("对客政策：0%", texts[0])
-        self.assertIn("核算通过 1 条，已发布充值需求", texts[1])
-        self.assertEqual(self.channel.sent[0][0], OPS_GROUP)
+        self.assertEqual(texts[0], "已登记台账")
+        self.assertIn("【充值】", texts[1])
+        self.assertIn("渠道合作方：福建云赢", texts[1])
+        self.assertIn("充值账号ID：\n86389816        10000", texts[1])
+        self.assertIn("对客政策：0%", texts[1])
         self.assertEqual(self.channel.sent[1][0], OPS_GROUP)
+        self.assertEqual(excel_store.list_entries()[0]["workflow_status"], "已发布")
+        # 运营无需发指令；即使发了旧指令也不会再次发布充值需求
+        before = len([text for _g, text in self.channel.sent if "【充值】" in text])
+        self._send(self._msg("核算并发布 86389816", sender=OPS_SENDER, group=OPS_GROUP))
+        self.assertEqual(len([text for _g, text in self.channel.sent if "【充值】" in text]), before)
         self.assertEqual(excel_store.list_entries()[0]["workflow_status"], "已发布")
 
     def test_external_group_casual_text_does_not_register_name(self) -> None:

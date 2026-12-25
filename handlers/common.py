@@ -67,19 +67,19 @@ def _sync_smartsheet_pending() -> tuple[bool, int]:
     return True, synced
 
 
-def _flush_pending_ledger() -> bool:
+def _flush_pending_ledger() -> list[dict]:
     """Excel 被占用期间排队的登记行补写；仍被占用时静默等下一轮。"""
     try:
         flushed = excel_store.flush_pending()
     except excel_store.LedgerWriteError:
         logger.warning("待写台账补写失败：Excel 仍被占用，30 秒后重试")
-        return False
+        return []
     except Exception:
         _log_exception("flush_pending_ledger")
-        return False
+        return []
     if flushed:
         logger.info("待写台账队列已补写 %d 条: %s", len(flushed), "、".join(e["entry_id"] for e in flushed))
-    return bool(flushed)
+    return flushed
 
 
 def _strip_mention(content: str) -> str:

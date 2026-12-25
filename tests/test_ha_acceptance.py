@@ -51,12 +51,14 @@ MSG_NO_SCREENSHOT = """渠道合作方：福建云赢
 class _FakeChannel(im_channel.IMChannel):
     def __init__(self) -> None:
         self.replies: list[str] = []
+        self.sent: list[tuple[str, str]] = []
 
     async def on_message(self, handler) -> None:
         self.handler = handler
 
     async def send_text(self, group_id, text, mention_ids=None) -> None:
         self.replies.append(text)
+        self.sent.append((group_id, text))
 
     async def send_image(self, group_id, image_path) -> None:
         return None
@@ -154,6 +156,9 @@ class HaAcceptanceTest(unittest.TestCase):
     def _send(self, text: str, **kwargs) -> None:
         asyncio.run(main.handle_im_message(self._msg(text, **kwargs)))
 
+    def _last_reply(self, group: str) -> str:
+        return [text for gid, text in self.channel.sent if gid == group][-1]
+
     def _count(self) -> int:
         return len(excel_store.list_entries())
 
@@ -172,25 +177,26 @@ class HaAcceptanceTest(unittest.TestCase):
             handler_common._image_texts = original_images
 
     def test_a_register_dedup_and_override(self) -> None:
-        # 1. 外部需求群正常登记
+        # 1. 外部需求群正常登记，并自动在内部群发布充值需求
         self._send(MSG_FULL)
-        reply = self.channel.replies[-1]
+        reply = self._last_reply(EXT_GROUP)
         self.assertEqual(reply, "已登记台账")
         self.assertNotIn("应充值", reply)
         self.assertNotIn("LD-", reply)
+        self.assertIn("【充值】", self._last_reply(OPS_GROUP))
         self.assertEqual(self._count(), 1)
         self.assertTrue(os.path.exists(config.LEDGER_XLSX_PATH))
         entry_id = excel_store.list_entries()[0]["entry_id"]
         # 2. 10 分钟内重发同内容：幂等命中，不重复登记
         self._send(MSG_FULL)
-        reply = self.channel.replies[-1]
+        reply = self._last_reply(EXT_GROUP)
         self.assertIn("已于 10 分钟内登记过", reply)
         self.assertIn(entry_id, reply)
         self.assertIn("未重复登记", reply)
         self.assertEqual(self._count(), 1)
         # 3. 加「确认新单」显式再登记一单
         self._send(MSG_FULL + "\n确认新单")
-        reply = self.channel.replies[-1]
+        reply = self._last_reply(EXT_GROUP)
         self.assertTrue(reply.startswith("已登记"))
         self.assertEqual(self._count(), 2)
 
@@ -368,11 +374,12 @@ gdt-k-33-123456-86389816-215699540678-94
 对内政策：0.5%
 备注：新账户未登记主体验证"""
         self._send(msg)
-        reply = self.channel.replies[-1]
+        reply = self._last_reply(EXT_GROUP)
         self.assertIn("已登记台账", reply)
         self.assertIn("77777777 未在客户映射中登记", reply)
         entry = excel_store.list_entries()[0]
         self.assertEqual(entry["entity_name"], "")
+        self.assertIn("【充值】", self._last_reply(OPS_GROUP))
         receipt = """资金账户记录
 2026-12-16 15:00:00
 测试主体科技有限公司
@@ -383,7 +390,7 @@ gdt-k-33-123456-77777777-215699540678-94
 支出
 5,000.00"""
         self._send_with_images("小易", [receipt], sender=OPS_SENDER, group=OPS_GROUP)
-        reply = self.channel.replies[-1]
+        reply = self._last_reply(OPS_GROUP)
         self.assertIn("回执核验有差异", reply)
         self.assertIn("未登记主体名称，无法核对客户主体", reply)
         self.assertNotIn("核验金额、账户无误", reply)

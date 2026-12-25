@@ -2,18 +2,16 @@
 """台账核算与结构化需求发布。
 
 职责：
-1. 解析群内「核算并发布 + 账户ID」指令；
-2. 按账户ID从本地台账定位全部匹配行（同一账户多行全部处理）；
-3. 以「应充值金额（币）」为基准，用 recharge_ledger 固定公式核算
+1. 按账户ID从本地台账定位全部匹配行（同一账户多行全部处理）；
+2. 以「应充值金额（币）」为基准，用 recharge_ledger 固定公式核算
    「下单金额（现金）」与「对外打款金额」是否正确；
-4. 核算通过时生成结构化充值需求文本，供机器人主动推送到运营群。
+3. 核算通过时生成结构化充值需求文本，供登记后自动推送到内部发布群。
 
-本模块只做解析、定位、核算与文本生成，不发送消息、不写台账，便于独立测试。
-政策乘数的换算与状态常量集中于此，供 main.py 复用。
+本模块只做定位、核算与文本生成，不发送消息、不写台账，便于独立测试。
+政策乘数的换算与状态常量集中于此，供 handlers 复用。
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -22,33 +20,13 @@ from ledger import excel_store
 from ledger.recharge_ledger import cash_from_coin, outbound_from_coin, parse_money, round_money
 
 
-_ACCOUNT_RE = re.compile(r"(?<!\d)(\d{5,20})(?!\d)")
-_ACTION_WORDS = ("核算", "发布", "核对")
-_REPUBLISH_KEYWORD = "重新发布"
-
 STATUS_PENDING = "待核算"
 STATUS_AUDITED = "已核算"
 STATUS_PUBLISHED = "已发布"
 STATUS_VERIFIED = "已复核"
 
-publish_headers = (
-    "渠道合作方",
-    "客户名称",
-    "投放平台",
-    "充值账号ID",
-    "实际充值金额",
-    "对客政策",
-    "对内政策",
-)
-
 
 _PUBLISHED_STATUSES = (STATUS_PUBLISHED, STATUS_VERIFIED)
-
-
-@dataclass
-class PublishCommand:
-    account_ids: list[str]
-    republish: bool = False
 
 
 @dataclass
@@ -73,26 +51,10 @@ class AuditItem:
     source: dict[str, Any] = field(default_factory=dict)
 
 
-def parse_publish_command(text: str) -> PublishCommand | None:
-    """识别「核算并发布 86389816 91932114」。非该指令返回 None。"""
-    if not text or not any(word in text for word in _ACTION_WORDS):
-        return None
-    ids = list(dict.fromkeys(_ACCOUNT_RE.findall(text)))
-    if not ids:
-        return None
-    return PublishCommand(account_ids=ids, republish=_REPUBLISH_KEYWORD in text)
-
-
 def filter_publishable(
     entries: list[dict[str, Any]],
-    republish: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """按处理状态拦截已发布/已复核的行，返回（可发布行，被拦截行）。
-
-    带「重新发布」口令时跳过拦截，全部放行，用于消息丢失等确实需要重发的场景。
-    """
-    if republish:
-        return list(entries), []
+    """按处理状态拦截已发布/已复核的行，返回（可发布行，被拦截行）。"""
     publishable: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     for entry in entries:
@@ -230,14 +192,10 @@ def audit_entry(entry: dict[str, Any]) -> AuditItem:
 
 def format_audit_report(
     items: list[AuditItem],
-    missing: list[str],
     blocked: bool,
-    skipped: list[dict[str, Any]] | None = None,
 ) -> str:
-    """生成给发起人的核算结果回复。"""
+    """生成核算结果说明；核算通过时直接给通过条数，差异时列出明细。"""
     lines: list[str] = []
-    if missing:
-        lines.append("未在台账找到账户：" + "、".join(missing))
     for item in items:
         head = f"{item.entry_id}｜{item.customer_name}｜{item.account_id}"
         if item.ok:
@@ -246,28 +204,11 @@ def format_audit_report(
             lines.append(f"{head}：核算有差异")
             for issue in item.issues:
                 lines.append(f"  - {issue}")
-    if skipped:
-        lines.append("以下单据已发布或已复核，未重复发布：" + "、".join(
-            f"{entry.get('entry_id', '')}｜{entry.get('account_id', '')}（{entry.get('workflow_status', '')}）"
-            for entry in skipped
-        ))
     if blocked:
-        lines.append("存在核算差异或缺失，已阻断发布，请修正台账后重新核算。")
+        lines.append("存在核算差异或缺失，已阻断发布，请在台账补齐政策或修正金额后等待自动发布。")
     elif items:
         lines.append(f"核算通过 {len(items)} 条，已发布充值需求。")
     return "\n".join(lines)
-
-
-def format_skip_notice(skipped: list[dict[str, Any]]) -> str:
-    """全部单据都被状态拦截时的回复，说明重发方式。"""
-    detail = "、".join(
-        f"{entry.get('entry_id', '')}｜{entry.get('account_id', '')}（{entry.get('workflow_status', '')}）"
-        for entry in skipped
-    )
-    return (
-        "这些单据已发布或已复核，未重复发布：" + detail + "。\n"
-        f"如确需重新发布，请在指令中加上「{_REPUBLISH_KEYWORD}」。"
-    )
 
 
 def _display_amount(value: Any) -> str:
